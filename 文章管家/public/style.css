@@ -1078,12 +1078,35 @@ textarea.body {
  * 因为深色主题两边变量名不一样，抄过来会发灰。
  * 公式原样显示、代码不做语法高亮 —— 这两件交给线上，预览只看结构。
  */
+/* 详情区左右分栏（2026-11-13）：左边诊断＋表单，右边预览。
+   DOM 没动 —— #batchDetail 的直接子元素刚好两个：.two-col 和 .preview-panel，
+   grid 各占一列。左列把 .two-col 收成单列（诊断在上、起名归类在下），
+   不然再并一栏预览就成了四列，输入框被挤到两百像素。 */
+#batchDetail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+#batchDetail[hidden] {
+  /* ⚠️ 上面的 display:grid 是 ID 选择器，会盖掉 UA 的 [hidden]{display:none}，
+     没选中文章时详情区会自己冒出来。必须显式写回来 */
+  display: none;
+}
+
+#batchDetail .two-col {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .preview-panel {
-  margin-top: 18px;
+  /* 贴着弹窗滚动：左列表单很长，往下填字段时预览始终在视野里 */
+  position: sticky;
+  top: 0;
 }
 
 .md-preview {
-  max-height: 420px;
+  max-height: min(68vh, 720px);
   overflow: auto;
   /* 预览自己滚，别把滚动链甩给弹窗 / 页面 */
   overscroll-behavior: contain;
@@ -1504,6 +1527,11 @@ textarea.body {
   width: min(1120px, 100%);
 }
 
+/* 入库窗要比编辑窗宽：详情区里表单和预览并排，两栏各要留够宽度 */
+#modalIngest .modal-card.wide {
+  width: min(1480px, 100%);
+}
+
 @keyframes pop {
   from {
     opacity: 0;
@@ -1675,6 +1703,19 @@ body:has(.modal:not([hidden])) .toast.show {
   /* 编辑窗的左右两栏在窄一点的屏幕上挤不下，直接摞起来 */
   .editor {
     grid-template-columns: 1fr;
+  }
+
+  /* 窗口不够宽：预览退回表单下方，不再跟表单抢宽度 */
+  #batchDetail {
+    grid-template-columns: 1fr;
+  }
+
+  .preview-panel {
+    position: static;
+  }
+
+  .md-preview {
+    max-height: 420px;
   }
 }
 
