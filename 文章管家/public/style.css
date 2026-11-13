@@ -1072,18 +1072,218 @@ textarea.body {
   align-items: start;
 }
 
-.preview {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 300px;
+/* ---------- 正文预览（2026-11-13）----------
+ * 导入时把 md 渲染成排版，用来确认标题层级、表格、代码块、图片没乱。
+ * 这是「博客正文的简版」：只借管家自己的设计令牌，不照搬站点 .post-body，
+ * 因为深色主题两边变量名不一样，抄过来会发灰。
+ * 公式原样显示、代码不做语法高亮 —— 这两件交给线上，预览只看结构。
+ */
+.preview-panel {
+  margin-top: 18px;
+}
+
+.md-preview {
+  max-height: 420px;
   overflow: auto;
-  background: var(--chip-bg);
-  border-radius: 8px;
-  padding: 12px;
+  /* 预览自己滚，别把滚动链甩给弹窗 / 页面 */
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-card);
+  padding: 20px 24px 26px;
+}
+
+.md-preview-head {
+  padding-bottom: 12px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.md-preview-head h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.md-preview-head p {
+  margin: 6px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.6;
   color: var(--muted);
+}
+
+.md-preview-head p:empty {
+  display: none;
+}
+
+.md-body {
+  font-size: 0.92rem;
+  line-height: 1.8;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.md-body > :first-child {
+  margin-top: 0;
+}
+
+.md-body > :last-child {
+  margin-bottom: 0;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  margin: 1.5em 0 0.6em;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.md-body h1 {
+  font-size: 1.5rem;
+}
+
+.md-body h2 {
+  font-size: 1.28rem;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--line);
+}
+
+.md-body h3 {
+  font-size: 1.12rem;
+}
+
+.md-body h4 {
+  font-size: 1.02rem;
+}
+
+.md-body h5,
+.md-body h6 {
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.md-body p,
+.md-body ul,
+.md-body ol {
+  margin: 0 0 0.9em;
+}
+
+.md-body ul,
+.md-body ol {
+  padding-left: 1.5em;
+}
+
+.md-body li {
+  margin: 0.2em 0;
+}
+
+.md-body li > ul,
+.md-body li > ol {
+  margin: 0.2em 0;
+}
+
+.md-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-body strong {
+  font-weight: 650;
+}
+
+.md-body mark {
+  background: var(--warn-soft);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.md-body hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1.6em 0;
+}
+
+.md-body blockquote {
+  margin: 0 0 1em;
+  padding: 0.5em 0.9em;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.md-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.md-body code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--chip-bg);
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+}
+
+.md-body pre {
+  margin: 0 0 1em;
+  padding: 12px 14px;
+  background: var(--chip-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-x: auto;
+  line-height: 1.6;
+}
+
+.md-body pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.86rem;
+}
+
+/* 表格宽内容由 .md-preview 横向滚，table 本身保持 table 布局。
+   ⚠️ 别写 display:block —— 那正是站点表格右边空一大块的老毛病。 */
+.md-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 1.2em;
+  font-size: 0.88rem;
+  outline: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  outline-offset: -1px;
+  border-radius: 8px;
+}
+
+.md-body th,
+.md-body td {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-body th {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.md-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.6em 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.md-body input[type='checkbox'] {
+  accent-color: var(--accent);
 }
 
 /* ---------- 批量入库（队列 + 详情） ---------- */

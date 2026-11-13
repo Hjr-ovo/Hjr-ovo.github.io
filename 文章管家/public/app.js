@@ -1291,6 +1291,103 @@ function flushBatchForm() {
   };
 }
 
+// ---- 正文预览（2026-11-13）----
+// 导入时把 md 渲染成排版，确认标题层级 / 表格 / 代码块 / 图片没乱。
+// 渲染放在浏览器里做：marked 是 public/vendor/ 下的静态 UMD 文件，
+// 不进 package.json，切篇也不用再跑一趟服务端。
+//
+// ⚠️ 两种「实时」要分开处理：
+//   1. 换篇、分析结果回来 → 整块正文重渲染；
+//   2. 改标题 / 摘要 → 只动头部两个节点。整体重渲染会把预览的滚动位置冲掉，
+//      打字时每敲一键都跳回顶部，比不实时还难受。
+let previewKey = '';
+
+/** 剥掉 frontmatter：不剥的话那几行 `key: value` 会被当成正文渲染出来 */
+function stripFm(raw) {
+  const text = String(raw || '').replace(/^\uFEFF/, '');
+  const lines = text.split(/\r?\n/);
+  if (lines[0].trim() !== '---') return text;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^\s*(---|\.\.\.)\s*$/.test(lines[i])) return lines.slice(i + 1).join('\n');
+  }
+  return text;
+}
+
+/** Obsidian 的两个私有写法：==高亮== 与 [!NOTE] 提示块。
+ *  只在围栏代码块之外替换，否则示例代码里的 == 会被吃掉。 */
+function obsidianToMd(md) {
+  // 正文里写了 h1 就整体降一级 —— 站点的 remark-obsidian 也是这么处理的。
+  // 预览头部已经占了一个 h1，不降的话一篇里会冒出好几个同字号大标题。
+  // h6 保持不动（再降就超出六级的范围了）。
+  const demote = /^\s{0,3}#\s/m.test(md);
+  return md
+    .split(/(```[\s\S]*?```)/g)
+    .map((part, i) => {
+      if (i % 2 === 1) return part;
+      let out = part
+        .replace(/==([^=\n]+)==/g, '<mark>$1</mark>')
+        .replace(/^([ \t]*>[ \t]*)\[!(\w+)\]([+-]?)[ \t]*/gm, '$1**$2**  ');
+      if (demote) out = out.replace(/^(\s{0,3})(#{1,5})(\s+)/gm, '$1#$2$3');
+      return out;
+    })
+    .join('');
+}
+
+/** md 是本地文件，但仍挡一道：原始 HTML 里可能夹着脚本 / 事件属性 */
+function sanitizePreview(html) {
+  const doc = new DOMParser().parseFromString(`<div id="pv">${html}</div>`, 'text/html');
+  const root = doc.getElementById('pv');
+  root
+    .querySelectorAll('script, style, iframe, object, embed, link, meta, form')
+    .forEach((n) => n.remove());
+  for (const el of root.querySelectorAll('*')) {
+    for (const a of [...el.attributes]) {
+      const name = a.name.toLowerCase();
+      if (name.startsWith('on')) el.removeAttribute(a.name);
+      else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(a.value))
+        el.removeAttribute(a.name);
+    }
+  }
+  return root.innerHTML;
+}
+
+function previewSource(item) {
+  // analyze 回来之后用服务端剥过 frontmatter 的 body；还没回来就先用原文，
+  // 拖进来那一秒就能看见内容，不用等翻译模型
+  return item.plan && typeof item.plan.body === 'string' ? item.plan.body : stripFm(item.raw);
+}
+
+function updatePreviewHead() {
+  const item = currentBatchItem();
+  $('previewTitle').textContent =
+    $('gTitle').value.trim() ||
+    (item ? item.filename.replace(/\.(md|markdown)$/i, '') : '');
+  $('previewDesc').textContent = $('gDesc').value.trim();
+}
+
+function renderBodyPreview(force = false) {
+  const body = $('previewBody');
+  const item = currentBatchItem();
+  if (!item) {
+    body.innerHTML = '';
+    $('previewTitle').textContent = '';
+    $('previewDesc').textContent = '';
+    previewKey = '';
+    return;
+  }
+  const src = previewSource(item);
+  // 同一篇内容没变就别重画，滚动位置才留得住
+  const key = `${item.id}|${item.plan ? 1 : 0}|${src.length}`;
+  if (force || key !== previewKey) {
+    const html = window.marked
+      ? window.marked.parse(obsidianToMd(src), { gfm: true, breaks: false })
+      : `<pre>${esc(src)}</pre>`;
+    body.innerHTML = sanitizePreview(html);
+    previewKey = key;
+  }
+  updatePreviewHead();
+}
+
 /** 把某一篇的值铺到右边表单上 */
 function fillBatchForm(item) {
   $('batchEmpty').hidden = true;
@@ -1298,7 +1395,9 @@ function fillBatchForm(item) {
 
   const p = item.plan || {};
   const f = item.form;
-  renderChecks(p.checks || []);
+  renderChecks(
+    p.checks || (item.status === 'analyzing' ? [{ level: 'info', text: '正在分析…' }] : []),
+  );
 
   $('gSlug').value = f.slug || '';
   $('gTitle').value = f.title || '';
@@ -1318,10 +1417,14 @@ function fillBatchForm(item) {
     .map((t) => `<span class="chip click" data-title="${esc(t.value)}">${esc(t.label)}</span>`)
     .join('');
 
-  $('descHint').textContent = p.descFromFile ? '来自原文' : '原文未写，已取正文首段';
+  $('descHint').textContent = p.descFromFile
+    ? '来自原文'
+    : item.status === 'analyzing'
+      ? ''
+      : '原文未写，已取正文首段';
 
   updateSlugPreview();
-  $('bodyPreview').textContent = String(p.body || '').split('\n').slice(0, 40).join('\n');
+  renderBodyPreview(true);
 
   // 已写入的那篇锁成只读：这里再改也写不进文件，不如直接拦住，别让人白改一场
   $('batchDetail').classList.toggle('locked', item.status === 'done');
@@ -1333,7 +1436,9 @@ function selectBatch(id) {
   state.batchSel = id;
 
   const item = batchItem(id);
-  if (item && item.plan) fillBatchForm(item);
+  // 分析结果还没回来也先把详情铺出来：原文在内存里，预览可以立刻显示，
+  // 不必等翻译模型跑完（切篇前的 flushBatchForm 遇 analyzing 会直接跳过，不会覆盖）
+  if (item) fillBatchForm(item);
   else {
     $('batchDetail').hidden = true;
     $('batchEmpty').hidden = false;
@@ -1587,7 +1692,10 @@ function resetIngest() {
   $('batchList').innerHTML = '';
   $('batchCount').textContent = '0';
   $('checks').innerHTML = '';
-  $('bodyPreview').textContent = '';
+  $('previewBody').innerHTML = '';
+  $('previewTitle').textContent = '';
+  $('previewDesc').textContent = '';
+  previewKey = '';
   $('fileInput').value = '';
   $('drop').classList.remove('over', 'compact');
 
@@ -1771,6 +1879,8 @@ function bind() {
     $(id).addEventListener('input', () => {
       flushBatchForm();
       renderBatch();
+      // 预览头部跟着标题 / 摘要实时变；只动这两个节点，正文和滚动位置都不碰
+      if (id === 'gTitle' || id === 'gDesc') updatePreviewHead();
     });
   }
   TERMS.gCats.onChange(() => {

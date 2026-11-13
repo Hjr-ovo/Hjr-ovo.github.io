@@ -193,9 +193,15 @@
                     </div>
                   </div>
 
-                  <div class="panel" style="margin-top: 18px">
+                  <div class="panel preview-panel">
                     <h2>正文预览</h2>
-                    <div class="preview" id="bodyPreview"></div>
+                    <div class="md-preview" id="bodyPreview">
+                      <div class="md-preview-head">
+                        <h1 id="previewTitle"></h1>
+                        <p id="previewDesc"></p>
+                      </div>
+                      <article class="md-body" id="previewBody"></article>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -300,6 +306,8 @@
     <div class="toast" id="toast"></div>
     <!-- 分类 / 标签的右键菜单：新建、改名、删除都在这里，抽屉里不再放小按钮 -->
     <div class="ctx-menu" id="ctxMenu" hidden></div>
+    <!-- Markdown 渲染：marked v15.0.12（MIT），静态 UMD 文件，不进 package.json -->
+    <script src="/vendor/marked.min.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>
