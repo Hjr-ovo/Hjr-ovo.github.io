@@ -32,6 +32,7 @@
       <aside class="side" id="side">
         <div class="brand"><i></i>文章管家</div>
         <button class="nav-item" data-nav="posts" aria-current="true">文章</button>
+        <button class="nav-item" data-nav="editor">编辑</button>
         <button class="nav-item" data-nav="ingest">入库</button>
         <button class="nav-item" data-nav="tags">标签</button>
         <button class="nav-item" data-nav="categories">分类</button>
@@ -55,7 +56,7 @@
 
       <div class="resizer" id="resizerDrawer" hidden title="拖动调整这一列宽度（双击复位）"></div>
 
-      <main class="main">
+      <main class="main" id="mainCol">
         <div class="topbar">
           <h1 id="pageTitle">全部文章</h1>
           <span class="grow"></span>
@@ -92,6 +93,127 @@
         </div>
 
         <div class="grid" id="postGrid"></div>
+
+        <!-- ==================== 编辑界面（整页，2026-11-17）====================
+             左侧导航「编辑」进来的地方，不再是悬浮窗。左边一列是能打开的内容
+             （已发布文章 / 入库队列里还没写的草稿），右边是元数据 + 原文 + 预览。
+             正文只改「入库的那份」：已发布写回 site/src/content/posts/，
+             草稿只改内存里的队列项 —— 拖进来的 .md 源文件一个字节都不动。 -->
+        <section class="editor-view" id="editorView" hidden>
+          <aside class="ev-list-col">
+            <div class="ev-src-tabs">
+              <button type="button" data-ev-src="post" aria-current="true">已发布</button>
+              <button type="button" data-ev-src="draft">入库草稿 <b id="evDraftCount">0</b></button>
+            </div>
+            <input type="search" class="ev-search" id="evSearch" placeholder="搜索标题" autocomplete="off" />
+            <div class="ev-list" id="evList"></div>
+          </aside>
+
+          <div class="ev-edit">
+            <div class="ev-bar">
+              <span class="chip" id="evSlug"></span>
+              <span class="grow"></span>
+              <span class="state" id="evState"></span>
+              <button class="btn ghost" id="btnEvReload" type="button">重新读盘</button>
+              <button class="btn" id="btnEvOpenSite" type="button">在站点打开</button>
+              <button class="btn primary" id="btnEvSave" type="button">保存（Ctrl+S）</button>
+            </div>
+
+            <div class="ev-empty" id="evEmpty">左边挑一篇打开</div>
+
+            <div class="ev-fields" id="evFields" hidden>
+              <div class="ev-meta">
+                <!-- 标题和摘要并排：整页宽，两样都窄不了，并排能省下五行高度给正文 -->
+                <div class="ev-title-row">
+                  <div class="field">
+                    <label for="edTitle">标题</label>
+                    <input type="text" id="edTitle" />
+                  </div>
+                  <div class="field">
+                    <label for="edDesc">摘要</label>
+                    <textarea id="edDesc" rows="2"></textarea>
+                  </div>
+                </div>
+
+                <div class="row">
+                  <div class="field">
+                    <label for="edDate">发布日期</label>
+                    <input type="date" id="edDate" />
+                  </div>
+                  <div class="field">
+                    <label for="edUpdated">更新日期</label>
+                    <input type="date" id="edUpdated" />
+                  </div>
+                  <div class="field">
+                    <label for="edSeries">系列</label>
+                    <input type="text" id="edSeries" spellcheck="false" />
+                  </div>
+                  <div class="field">
+                    <label for="edSeriesOrder">序号</label>
+                    <input type="number" id="edSeriesOrder" min="0" step="1" />
+                  </div>
+                </div>
+
+                <div class="row">
+                  <div class="field">
+                    <label>分类</label>
+                    <div class="terms" id="edCats" data-kind="categories" data-placeholder="输入可搜索，回车新建"></div>
+                  </div>
+                  <div class="field">
+                    <label>标签</label>
+                    <div class="terms" id="edTags" data-kind="tags" data-placeholder="输入可搜索，回车新建"></div>
+                  </div>
+                  <div class="field field-tight">
+                    <label for="edDraft">草稿</label>
+                    <label class="switch">
+                      <input type="checkbox" id="edDraft" />
+                      <span>不发布</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="field" id="edSlugField" hidden>
+                  <label for="edSlug">文件名</label>
+                  <input type="text" id="edSlug" spellcheck="false" />
+                </div>
+              </div>
+
+              <div class="ev-cols">
+                <div class="panel source-panel">
+                  <div class="panel-head">
+                    <h2>原文</h2>
+                    <span class="grow"></span>
+                    <span class="src-stats" id="edStats"></span>
+                  </div>
+                  <div class="md-tools" id="edTools">
+                    <button type="button" class="md-tool" data-md="bold"><b>B</b></button>
+                    <button type="button" class="md-tool" data-md="italic"><i>I</i></button>
+                    <button type="button" class="md-tool" data-md="code">&lt;/&gt;</button>
+                    <button type="button" class="md-tool wide" data-md="link">链接</button>
+                    <button type="button" class="md-tool wide" data-md="quote">引用</button>
+                    <button type="button" class="md-tool wide" data-md="ul">列表</button>
+                    <button type="button" class="md-tool wide" data-md="ol">序号</button>
+                    <button type="button" class="md-tool wide" data-md="h2">标题</button>
+                  </div>
+                  <textarea class="md-source" id="edSource" spellcheck="false"></textarea>
+                </div>
+
+                <div class="panel preview-panel">
+                  <div class="panel-head">
+                    <h2>预览</h2>
+                  </div>
+                  <div class="md-preview" id="edPreview">
+                    <div class="md-preview-head">
+                      <h1 id="edPreviewTitle"></h1>
+                      <p id="edPreviewDesc"></p>
+                    </div>
+                    <article class="md-body" id="edPreviewBody"></article>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -245,89 +367,6 @@
       </div>
     </div>
 
-    <!-- ==================== 编辑悬浮窗 ==================== -->
-    <div class="modal" id="modalEdit" hidden>
-      <div class="modal-mask" data-close="edit"></div>
-      <div class="modal-card wide">
-        <header class="modal-head">
-          <strong>编辑文章</strong>
-          <span class="chip" id="editSlug"></span>
-          <span class="grow"></span>
-          <button class="btn" id="btnOpenPost">在站点打开</button>
-          <button class="btn ghost" id="btnReloadPost">重新读盘</button>
-          <button class="btn ghost tiny" data-close="edit" title="关闭（Esc）">×</button>
-        </header>
-
-        <div class="modal-body">
-          <div class="editor">
-            <div class="panel">
-              <h2>元数据（frontmatter）</h2>
-
-              <div class="field">
-                <label for="fTitle">标题</label>
-                <input type="text" id="fTitle" />
-              </div>
-
-              <div class="field">
-                <label for="fDesc">摘要 *</label>
-                <textarea id="fDesc" rows="3"></textarea>
-              </div>
-
-              <div class="row">
-                <div class="field">
-                  <label for="fDate">发布日期</label>
-                  <input type="date" id="fDate" />
-                </div>
-                <div class="field">
-                  <label for="fUpdated">更新日期</label>
-                  <input type="date" id="fUpdated" />
-                </div>
-              </div>
-
-              <div class="field">
-                <label>分类</label>
-                <div class="terms" id="fCats" data-kind="categories" data-placeholder="输入可搜索，回车新建"></div>
-              </div>
-
-              <div class="field">
-                <label>标签</label>
-                <div class="terms" id="fTags" data-kind="tags" data-placeholder="输入可搜索，回车新建"></div>
-              </div>
-
-              <div class="row">
-                <div class="field">
-                  <label for="fSeries">系列</label>
-                  <input type="text" id="fSeries" spellcheck="false" />
-                </div>
-                <div class="field">
-                  <label for="fSeriesOrder">序号</label>
-                  <input type="number" id="fSeriesOrder" min="0" step="1" />
-                </div>
-              </div>
-
-              <div class="field">
-                <label class="switch">
-                  <input type="checkbox" id="fDraft" />
-                  <span>存为草稿</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="panel body-panel">
-              <h2>正文</h2>
-              <textarea class="body" id="fBody" spellcheck="false"></textarea>
-            </div>
-          </div>
-        </div>
-
-        <footer class="modal-foot">
-          <span class="state" id="saveState">没有改动</span>
-          <span class="grow"></span>
-          <button class="btn" data-close="edit">关闭</button>
-          <button class="btn primary" id="btnSave">保存（Ctrl+S）</button>
-        </footer>
-      </div>
-    </div>
 
     <div class="toast" id="toast"></div>
     <!-- 分类 / 标签的右键菜单：新建、改名、删除都在这里，抽屉里不再放小按钮 -->

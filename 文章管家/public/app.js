@@ -9,14 +9,23 @@
 
 const $ = (id) => document.getElementById(id);
 
+/** 光标是不是正在某个输入框里打字 —— 这类情况下不抢 Esc / 方向键 */
+function isTyping() {
+  const el = document.activeElement;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
 const state = {
+  view: 'posts', // 'posts' | 'edit'（整页编辑界面，2026-11-17）
   posts: [],
   trash: [],
   meta: null, // 分类 / 标签候选
-  current: null, // 正在编辑的那篇（含 hash，用于冲突检测）
+  current: null, // 编辑界面里打开的那篇已发布文章（含 hash，用于冲突检测）
   dirty: false,
   // 「更新日期」是否还归自动逻辑管（打开时 true，用户动过这个字段就 false）
   updatedAuto: true,
+  // 编辑界面当前打开的东西：src = 'post'（已发布）| 'draft'（入库队列里还没写的）
+  editor: { src: 'post', key: null, body: null },
   batch: [], // 入库队列：[{ id, filename, raw, plan, form, status, error }]
   batchSel: null, // 队列里选中的那一篇的 id
   drawer: null, // null | 'tags' | 'categories' | 'trash'
@@ -316,8 +325,8 @@ function mountTerms(el) {
 /** 把最新的分类 / 标签候选喂给所有输入框 */
 function syncTermOptions() {
   if (!state.meta) return;
-  for (const id of ['gCats', 'fCats']) TERMS[id]?.setOptions(state.meta.categories || []);
-  for (const id of ['gTags', 'fTags']) TERMS[id]?.setOptions(state.meta.tags || []);
+  for (const id of ['gCats', 'edCats']) TERMS[id]?.setOptions(state.meta.categories || []);
+  for (const id of ['gTags', 'edTags']) TERMS[id]?.setOptions(state.meta.tags || []);
 }
 
 // ---------- 白天 / 黑夜 ----------
@@ -860,7 +869,11 @@ async function trashPost(slug) {
 
   try {
     const res = await api(`/api/posts/${encodeURIComponent(slug)}/trash`, { method: 'POST' });
-    if (state.current && state.current.slug === slug) closeModal('edit');
+    // 正在编辑界面打开的那篇被删了：退回文章墙，别让编辑区对着一个不存在的文件
+    if (state.current && state.current.slug === slug) {
+      state.dirty = false;
+      leaveEditor();
+    }
     toast(`已移入回收箱：${res.trashedAs}.md`);
     await Promise.all([loadPosts(), refreshMeta(), loadTrash()]);
   } catch (err) {
@@ -896,11 +909,23 @@ async function purgePost(slug) {
 }
 
 function syncNav() {
+  const editing = state.view === 'edit';
   document.querySelectorAll('.nav-item').forEach((b) => {
     const k = b.dataset.nav;
-    const cur = k === 'posts' ? !state.drawer : k === state.drawer;
+    let cur;
+    if (k === 'editor') cur = editing;
+    else if (editing) cur = false;
+    else cur = k === 'posts' ? !state.drawer : k === state.drawer;
     b.setAttribute('aria-current', String(cur));
   });
+
+  if (editing) {
+    const t = $('edTitle').value.trim();
+    const name = state.editor.key == null ? '' : state.editor.src === 'draft' ? t || '草稿' : t || state.editor.key;
+    $('pageTitle').textContent = name ? `编辑 · ${name}` : '编辑';
+    return;
+  }
+
   $('pageTitle').textContent = state.selected
     ? `全部文章 · ${KIND_CN[state.selected.kind]}「${state.selected.name}」`
     : '全部文章';
@@ -1031,7 +1056,7 @@ function bindDrag() {
 
 // ---------- 悬浮窗 ----------
 
-const MODAL_ID = { ingest: 'modalIngest', edit: 'modalEdit' };
+const MODAL_ID = { ingest: 'modalIngest' };
 
 function openModal(name) {
   const el = $(MODAL_ID[name]);
@@ -1045,59 +1070,177 @@ function closeModal(name) {
   if (!el) return;
   el.hidden = true;
   if (!document.querySelector('.modal:not([hidden])')) document.body.style.overflow = '';
-  if (name === 'edit') {
-    state.current = null;
-    state.dirty = false;
-  }
 }
 
 function closeTopModal() {
   const open = [...document.querySelectorAll('.modal')].filter((m) => !m.hidden);
   if (open.length === 0) return false;
-  const name = open[open.length - 1].id === 'modalEdit' ? 'edit' : 'ingest';
-  if (name === 'edit' && state.dirty && !confirm('有未保存的改动，确定关闭吗？')) return true;
-  if (name === 'ingest') {
-    if (!confirmLeaveIngest()) return true;
-    resetIngest();
-  }
-  closeModal(name);
+  // 只剩入库这一个悬浮窗了（编辑已改成整页界面）
+  if (!confirmLeaveIngest()) return true;
+  resetIngest();
+  closeModal('ingest');
   return true;
 }
 
-// ---------- 编辑 ----------
+// ---------- 编辑（整页界面，2026-11-17）----------
+//
+// 原来是个悬浮窗，2026-11-17 按用户要求拆成整页：左侧导航「编辑」进来。
+// 能打开两类东西，共用同一块编辑区和同一套源码编辑器：
+//   post   已发布文章 —— 保存走 PUT /api/posts/:slug，写回 site/src/content/posts/
+//   draft  入库队列里还没写盘的草稿 —— 保存只改内存里的队列项，
+//          还要回「入库」点「写入全部」才真的落盘
+// 拖进来的那个 .md 源文件自始至终一个字节都不动。
 
-async function openEdit(slug) {
+/** 进整页编辑界面。给了 key 就打开那一篇，没给就打开列表第一篇 */
+async function openEditor(src = 'post', key = null) {
+  enterEditorView(src);
+  renderEditorList();
+
+  if (key == null) key = firstEditorKey();
+  if (key == null) return clearEditorPane();
+  await pickEditorItem(state.editor.src, key);
+}
+
+function enterEditorView(src) {
+  if (src) state.editor.src = src === 'draft' ? 'draft' : 'post';
+  state.view = 'edit';
+  $('mainCol').dataset.view = 'edit';
+  $('editorView').hidden = false;
+  if (state.drawer) closeDrawer();
+  syncNav();
+}
+
+/** 回文章墙。有没保存的改动先问一句 */
+function leaveEditor() {
+  if (state.view !== 'edit') return true;
+  if (state.dirty && !confirm('当前这篇还没保存，离开后改动会丢。确定离开？')) return false;
+  state.view = 'posts';
+  $('mainCol').dataset.view = 'posts';
+  $('editorView').hidden = true;
+  state.current = null;
+  state.dirty = false;
+  syncNav();
+  return true;
+}
+
+function firstEditorKey() {
+  if (state.editor.src === 'draft') return state.batch.length ? state.batch[0].id : null;
+  return state.posts.length ? state.posts[0].slug : null;
+}
+
+/** 切来源（已发布 / 入库草稿）；当前这篇有改动时先问一句 */
+function switchEditorSource(src) {
+  if (state.editor.src === src) return;
+  if (state.dirty && !confirm('当前这篇还没保存，切走改动会丢。继续？')) return;
+  state.dirty = false;
+  state.editor.src = src;
+  state.editor.key = null;
+  state.editor.body = null;
+  renderEditorList();
+  const first = firstEditorKey();
+  if (first == null) return clearEditorPane();
+  return pickEditorItem(src, first);
+}
+
+async function pickEditorItem(src, key) {
+  if (state.dirty && !confirm('当前这篇还没保存，切走改动会丢。继续？')) return;
   try {
-    const post = await api(`/api/posts/${encodeURIComponent(slug)}`);
-    state.current = post;
-    state.dirty = false;
-
-    const d = post.data;
-    $('fTitle').value = d.title ?? '';
-    $('fDesc').value = d.description ?? d.explain ?? '';
-    $('fDate').value = String(d.pubDate ?? d.date ?? d.created ?? '').slice(0, 10);
-    $('fUpdated').value = String(d.updatedDate ?? '').slice(0, 10);
-    // 更新日期先按文件里的原值显示，等真的动了内容再说（见 autoStampUpdated）：
-    // 打开看一眼就关掉，不该把「更新日期」改成今天
-    state.updatedAuto = true;
-    TERMS.fCats.set(Array.isArray(d.categories) ? d.categories : d.categories ? [d.categories] : []);
-    TERMS.fTags.set(Array.isArray(d.tags) ? d.tags : d.tags ? [d.tags] : []);
-    $('fDraft').checked = d.draft === true;
-    $('fSeries').value = d.series ?? '';
-    $('fSeriesOrder').value = d.seriesOrder ?? '';
-    $('fBody').value = post.body;
-
-    $('editSlug').textContent = `${slug}.md`;
-    setSaveState('没有改动');
-    syncTermOptions();
-    openModal('edit');
+    if (src === 'draft') return loadEditorDraft(key);
+    await loadEditorPost(key);
   } catch (err) {
     toast(err.message, true);
   }
 }
 
-function setSaveState(text, dirty = false) {
-  const el = $('saveState');
+/** 打开一篇已发布的 */
+async function loadEditorPost(slug) {
+  const post = await api(`/api/posts/${encodeURIComponent(slug)}`);
+  const d = post.data;
+
+  state.current = post;
+  state.dirty = false;
+  // 更新日期先按文件里的原值显示，等真的动了内容再说（见 autoStampUpdated）：
+  // 打开看一眼就切走，不该把「更新日期」改成今天
+  state.updatedAuto = true;
+  state.editor = { src: 'post', key: slug, body: post.body };
+
+  $('edTitle').value = d.title ?? '';
+  $('edDesc').value = d.description ?? d.explain ?? '';
+  $('edDate').value = String(d.pubDate ?? d.date ?? d.created ?? '').slice(0, 10);
+  $('edUpdated').value = String(d.updatedDate ?? '').slice(0, 10);
+  TERMS.edCats.set(Array.isArray(d.categories) ? d.categories : d.categories ? [d.categories] : []);
+  TERMS.edTags.set(Array.isArray(d.tags) ? d.tags : d.tags ? [d.tags] : []);
+  $('edDraft').checked = d.draft === true;
+  $('edSeries').value = d.series ?? '';
+  $('edSeriesOrder').value = d.seriesOrder ?? '';
+
+  // 已发布那篇的文件名就是身份，不让在这里改（要改名得走别处，否则站内链接全断）
+  $('edSlugField').hidden = true;
+  $('evSlug').textContent = `${slug}.md`;
+  $('edSource').value = post.body;
+
+  showEditorPane();
+  setEvState('没有改动');
+  syncSourceStats();
+  renderEditorPreview(true);
+  renderEditorList();
+  syncNav();
+}
+
+/** 打开一篇还在入库队列里的草稿（没有落盘，改的只是内存里的那一份） */
+function loadEditorDraft(id) {
+  const it = batchItem(id);
+  if (!it) return clearEditorPane();
+  const f = it.form || {};
+  const body = typeof it.body === 'string' ? it.body : previewSource(it);
+
+  state.current = null;
+  state.dirty = false;
+  state.updatedAuto = true;
+  state.editor = { src: 'draft', key: id, body };
+
+  $('edTitle').value = f.title || '';
+  $('edDesc').value = f.desc || '';
+  $('edDate').value = f.date || todayStr();
+  $('edUpdated').value = '';
+  TERMS.edCats.set(f.cats || []);
+  TERMS.edTags.set(f.tags || []);
+  $('edDraft').checked = f.draft === true;
+  $('edSeries').value = f.series || '';
+  $('edSeriesOrder').value = f.seriesOrder || '';
+
+  // 草稿还没定名，文件名可以在这里改
+  $('edSlugField').hidden = false;
+  $('edSlug').value = f.slug || '';
+  $('evSlug').textContent = `${f.slug || '还没起名'}.md`;
+  $('edSource').value = body;
+
+  showEditorPane();
+  setEvState(it.error ? `这篇没分析成功：${it.error}` : '没有改动');
+  syncSourceStats();
+  renderEditorPreview(true);
+  renderEditorList();
+  syncNav();
+}
+
+function showEditorPane() {
+  $('evEmpty').hidden = true;
+  $('evFields').hidden = false;
+}
+
+function clearEditorPane() {
+  state.current = null;
+  state.dirty = false;
+  state.editor = { src: state.editor.src, key: null, body: null };
+  $('evFields').hidden = true;
+  $('evEmpty').hidden = false;
+  $('evSlug').textContent = '';
+  setEvState('');
+  syncNav();
+}
+
+function setEvState(text, dirty = false) {
+  const el = $('evState');
   el.textContent = text;
   el.className = 'state' + (dirty ? ' dirty' : '');
 }
@@ -1111,38 +1254,108 @@ function setSaveState(text, dirty = false) {
 function autoStampUpdated() {
   if (!state.updatedAuto) return;
   const today = todayStr();
-  if ($('fUpdated').value === today) return;
-  $('fUpdated').value = today;
+  if ($('edUpdated').value === today) return;
+  $('edUpdated').value = today;
 }
 
 function markDirty() {
   state.dirty = true;
   autoStampUpdated();
-  setSaveState('有未保存的改动（Ctrl+S 保存）', true);
+  setEvState('有未保存的改动（Ctrl+S 保存）', true);
 }
 
-async function save(force = false) {
+/** 整页编辑界面的源码改动：记账 + 延迟重画预览。
+ *  每敲一键重排一次长文档会卡，160ms 攒一批。 */
+function onEditorInput() {
+  if (state.editor.key == null) return;
+  state.editor.body = $('edSource').value;
+  markDirty();
+  clearTimeout(sourceTimer);
+  sourceTimer = setTimeout(() => renderEditorPreview(true), 160);
+}
+
+let evPreviewKey = '';
+
+function renderEditorPreview(force = false) {
+  const box = $('edPreviewBody');
+  const src = typeof state.editor.body === 'string' ? state.editor.body : '';
+  // 切篇 / 切来源才需要整块重画；同一个编辑器里的改动由 force 一路触发
+  const key = `${state.editor.src}|${state.editor.key}`;
+  if (force || key !== evPreviewKey) {
+    const html = window.marked
+      ? window.marked.parse(obsidianToMd(src), { gfm: true, breaks: false })
+      : `<pre>${esc(src)}</pre>`;
+    const keep = box.scrollTop;
+    box.innerHTML = sanitizePreview(html);
+    box.scrollTop = keep;
+    evPreviewKey = key;
+  }
+  $('edPreviewTitle').textContent = $('edTitle').value.trim() || '(无标题)';
+  $('edPreviewDesc').textContent = $('edDesc').value.trim();
+}
+
+/** 保存：来源不同，落点不同 */
+async function editorSave(force = false) {
+  if (state.editor.src === 'draft') return saveDraft();
+  return savePost(force);
+}
+
+/** 草稿：只改队列里那一项，不碰磁盘 */
+function saveDraft() {
+  const it = batchItem(state.editor.key);
+  if (!it) return;
+
+  const slug = $('edSlug').value.trim();
+  it.form = {
+    ...it.form,
+    slug: slug || it.form.slug,
+    title: $('edTitle').value.trim(),
+    desc: $('edDesc').value.trim(),
+    date: $('edDate').value,
+    cats: TERMS.edCats.get(),
+    tags: TERMS.edTags.get(),
+    draft: $('edDraft').checked,
+    series: $('edSeries').value.trim(),
+    seriesOrder: $('edSeriesOrder').value === '' ? '' : Number($('edSeriesOrder').value),
+  };
+  it.body = state.editor.body;
+  it.rev = (it.rev || 0) + 1;
+  state.dirty = false;
+
+  $('evSlug').textContent = `${it.form.slug}.md`;
+  setEvState('已存进队列，回「入库」点写入才落盘');
+  renderEditorList();
+  // 入库弹窗里那一份也跟着更新，切回去看到的是改后的
+  if (!$('modalIngest').hidden) {
+    renderBatch();
+    if (state.batchSel === it.id) fillBatchForm(it);
+  }
+  toast('草稿已更新');
+}
+
+/** 已发布：写回 site/src/content/posts/ 那份 md */
+async function savePost(force = false) {
   if (!state.current) return;
   const meta = {
-    title: $('fTitle').value,
-    description: $('fDesc').value,
-    pubDate: $('fDate').value,
-    updatedDate: $('fUpdated').value || undefined,
-    categories: TERMS.fCats.get(),
-    tags: TERMS.fTags.get(),
-    draft: $('fDraft').checked,
+    title: $('edTitle').value,
+    description: $('edDesc').value,
+    pubDate: $('edDate').value,
+    updatedDate: $('edUpdated').value || undefined,
+    categories: TERMS.edCats.get(),
+    tags: TERMS.edTags.get(),
+    draft: $('edDraft').checked,
     // 序号留空传空串，服务端会把整行删掉（空值在站点侧是非法数字）
-    series: $('fSeries').value.trim(),
-    seriesOrder: $('fSeriesOrder').value === '' ? '' : Number($('fSeriesOrder').value),
+    series: $('edSeries').value.trim(),
+    seriesOrder: $('edSeriesOrder').value === '' ? '' : Number($('edSeriesOrder').value),
   };
 
-  $('btnSave').disabled = true;
+  $('btnEvSave').disabled = true;
   try {
     const res = await api(`/api/posts/${encodeURIComponent(state.current.slug)}`, {
       method: 'PUT',
       body: JSON.stringify({
         meta,
-        body: $('fBody').value,
+        body: $('edSource').value,
         baseHash: force ? undefined : state.current.hash,
       }),
     });
@@ -1151,31 +1364,86 @@ async function save(force = false) {
     const fresh = await api(`/api/posts/${encodeURIComponent(state.current.slug)}`);
     state.current = fresh;
     state.dirty = false;
-    setSaveState(
+    setEvState(
       res.saved
         ? `已保存${res.changed && res.changed.length ? `（改了 ${res.changed.join('、')}）` : ''}${res.bodyChanged ? '（含正文）' : ''}`
         : '没有变化，未写文件',
     );
     toast(res.saved ? '已保存，站点会自动热更新' : '没有变化');
     await Promise.all([loadStatus(), refreshMeta(), loadPosts()]);
+    renderEditorList();
   } catch (err) {
     if (err.code === 'CONFLICT') {
       const cover = confirm(
         '磁盘上的文件比这里打开时的版本新（可能刚在 Obsidian 或编辑器里改过）。\n\n点「确定」用这里的版本覆盖磁盘；点「取消」放弃本次保存。',
       );
       if (cover) {
-        $('btnSave').disabled = false;
-        return save(true);
+        $('btnEvSave').disabled = false;
+        return savePost(true);
       }
-      setSaveState('保存已取消（磁盘版本更新）');
+      setEvState('保存已取消（磁盘版本更新）');
       return;
     }
     toast(err.message, true);
-    setSaveState('保存失败：' + err.message, true);
+    setEvState('保存失败：' + err.message, true);
   } finally {
-    $('btnSave').disabled = false;
+    $('btnEvSave').disabled = false;
   }
 }
+
+/** 左边那一列：来源标签 + 篇目列表 */
+function renderEditorList() {
+  const src = state.editor.src;
+  const q = $('evSearch').value.trim().toLowerCase();
+  $('evDraftCount').textContent = String(state.batch.length);
+  document.querySelectorAll('[data-ev-src]').forEach((b) => {
+    b.setAttribute('aria-current', String(b.dataset.evSrc === src));
+  });
+
+  let rows;
+  if (src === 'draft') {
+    rows = state.batch
+      .filter((it) => {
+        if (!q) return true;
+        return `${(it.form && it.form.title) || ''} ${it.filename}`.toLowerCase().includes(q);
+      })
+      .map((it) => ({
+        key: String(it.id),
+        name: (it.form && it.form.title) || it.filename,
+        sub:
+          it.status === 'analyzing'
+            ? '分析中'
+            : it.status === 'done'
+              ? '已写入'
+              : typeof it.body === 'string'
+                ? '正文已改'
+                : '待写入',
+      }));
+  } else {
+    rows = state.posts
+      .filter((p) => !q || `${p.title} ${p.slug}`.toLowerCase().includes(q))
+      .map((p) => ({
+        key: p.slug,
+        name: p.title || p.slug,
+        sub: `${p.pubDate || '无日期'} · ${p.chars} 字${p.draft ? ' · 草稿' : ''}`,
+      }));
+  }
+
+  if (!rows.length) {
+    $('evList').innerHTML = `<div class="ev-list-empty">${src === 'draft' ? '队列里还没有草稿' : '没有文章'}</div>`;
+    return;
+  }
+
+  const cur = state.editor.key == null ? '' : String(state.editor.key);
+  $('evList').innerHTML = rows
+    .map(
+      (r) =>
+        `<button type="button" class="ev-item" data-ev-key="${esc(r.key)}"${r.key === cur ? ' aria-current="true"' : ''}>` +
+        `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.sub)}</span></button>`,
+    )
+    .join('');
+}
+
 
 async function refreshMeta() {
   try {
@@ -1385,15 +1653,24 @@ function previewSource(item) {
   return item.plan && typeof item.plan.body === 'string' ? item.plan.body : stripFm(item.raw);
 }
 
+/** 当前活跃的源码框（2026-11-17）：整页编辑界面开着就用它那个，
+ *  否则是入库弹窗右栏那个。两处共用一套工具条 / Tab / 续列表逻辑，
+ *  差别只在往哪儿写 —— 所以下面这些函数都问它要元素，不再写死 id。 */
+function srcBox() {
+  return state.view === 'edit' ? $('edSource') : $('bodySource');
+}
+
 /** 源码栏右下角的字数行，跟正文长度实时对得上 —— 改完一眼知道删多了还是写长了 */
 function syncSourceStats() {
-  const text = $('bodySource').value;
+  const editing = state.view === 'edit';
+  const text = srcBox().value;
+  const box = $(editing ? 'edStats' : 'srcStats');
   if (!text.trim()) {
-    $('srcStats').textContent = '';
+    box.textContent = '';
     return;
   }
   const chars = text.replace(/\s/g, '').length;
-  $('srcStats').textContent = `${chars} 字 · ${text.split('\n').length} 行`;
+  box.textContent = `${chars} 字 · ${text.split('\n').length} 行`;
 }
 
 function updatePreviewHead() {
@@ -1438,9 +1715,12 @@ let sourceTimer = 0;
 
 /** 源码改动统一从这里过：记账 + 字数 + 延迟重画预览 */
 function onSourceInput() {
-  const item = currentBatchItem();
-  const el = $('bodySource');
   syncSourceStats();
+  // 整页编辑界面和入库弹窗共用这一段：先按当前视图分流，再各记各的账
+  if (state.view === 'edit') return onEditorInput();
+
+  const item = currentBatchItem();
+  const el = srcBox();
   if (!item) return;
 
   const firstEdit = typeof item.body !== 'string';
@@ -1484,7 +1764,7 @@ function replaceRange(el, start, end, text) {
 
 /** 拿选中文字包一对记号；没选中就插一对占位词，光标停在中间 */
 function wrapSelection(before, after, placeholder) {
-  const el = $('bodySource');
+  const el = srcBox();
   const s = el.selectionStart;
   const e = el.selectionEnd;
   const picked = el.value.slice(s, e) || placeholder || '';
@@ -1495,7 +1775,7 @@ function wrapSelection(before, after, placeholder) {
 
 /** 对选中的每一行套一个函数（引用、列表、标题这类整行操作） */
 function mapLines(fn) {
-  const el = $('bodySource');
+  const el = srcBox();
   const v = el.value;
   const s = el.selectionStart;
   const e = el.selectionEnd;
@@ -1544,7 +1824,7 @@ const MD_ACTIONS = {
 
 /** 回车时把列表接着往下写；空项回车就退出列表 —— 没有这条，敲列表得手打记号 */
 function continueList(e) {
-  const el = $('bodySource');
+  const el = srcBox();
   const v = el.value;
   const pos = el.selectionStart;
   if (pos !== el.selectionEnd) return false;
@@ -1569,9 +1849,9 @@ function continueList(e) {
   return true;
 }
 
-function bindSourceEditor() {
-  const el = $('bodySource');
-
+/** 给一个源码框挂上工具条 / Tab / 续列表 / 快捷键。
+ *  入库弹窗和整页编辑界面各有一个框，共用这一套（2026-11-17）。 */
+function bindSourceEditor(el, toolsEl) {
   el.addEventListener('input', onSourceInput);
 
   el.addEventListener('keydown', (e) => {
@@ -1590,7 +1870,7 @@ function bindSourceEditor() {
     }
   });
 
-  document.querySelector('.md-tools').addEventListener('click', (e) => {
+  toolsEl.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-md]');
     if (!btn) return;
     const act = MD_ACTIONS[btn.dataset.md];
@@ -1991,6 +2271,17 @@ function bind() {
   document.querySelectorAll('.nav-item').forEach((b) =>
     b.addEventListener('click', () => {
       const k = b.dataset.nav;
+      if (k === 'editor') {
+        // 入库弹窗盖在上面时先收掉，不然编辑界面在底下看不见
+        if (!$('modalIngest').hidden) {
+          if (!confirmLeaveIngest()) return;
+          resetIngest();
+          closeModal('ingest');
+        }
+        return openEditor();
+      }
+      // 从编辑界面切走时先问一句，有改动别默默丢掉
+      if (!leaveEditor()) return;
       if (k === 'posts') return closeDrawer();
       if (k === 'ingest') return openModal('ingest');
       if (state.drawer === k) return closeDrawer(); // 再点一次收起
@@ -2015,7 +2306,6 @@ function bind() {
     const closer = e.target.closest('[data-close]');
     if (closer) {
       const name = closer.dataset.close;
-      if (name === 'edit' && state.dirty && !confirm('有未保存的改动，确定关闭吗？')) return;
       if (name === 'ingest') {
         if (!confirmLeaveIngest()) return;
         resetIngest();
@@ -2024,7 +2314,7 @@ function bind() {
     }
 
     const edit = e.target.closest('[data-edit]');
-    if (edit) return openEdit(edit.dataset.edit);
+    if (edit) return openEditor('post', edit.dataset.edit);
 
     const open = e.target.closest('[data-open]');
     if (open) return openInSite(open.dataset.open);
@@ -2069,42 +2359,63 @@ function bind() {
     toast('已重新读盘');
   });
 
-  // 编辑窗
-  $('btnSave').addEventListener('click', () => save());
-  $('btnReloadPost').addEventListener('click', async () => {
+  // 编辑界面（整页）
+  $('btnEvSave').addEventListener('click', () => editorSave());
+
+  $('btnEvReload').addEventListener('click', async () => {
+    if (state.editor.key == null) return;
+    if (state.editor.src === 'draft') {
+      toast('草稿还没落盘，没有可重读的文件');
+      return;
+    }
     if (state.dirty && !confirm('重新读盘会丢掉当前未保存的改动，继续？')) return;
-    await openEdit(state.current.slug);
+    state.dirty = false;
+    await pickEditorItem('post', state.editor.key);
     toast('已从磁盘重读');
   });
-  $('btnOpenPost').addEventListener('click', () => state.current && openInSite(state.current.slug, true));
 
-  for (const id of ['fTitle', 'fDesc', 'fDate', 'fSeries', 'fSeriesOrder']) {
-    $(id).addEventListener('input', markDirty);
+  $('btnEvOpenSite').addEventListener('click', () => {
+    if (state.editor.src === 'draft') {
+      toast('草稿还没写进站点，先在「入库」里点写入', true);
+      return;
+    }
+    if (state.current) openInSite(state.current.slug, true);
+  });
+
+  for (const id of ['edTitle', 'edDesc', 'edDate', 'edSeries', 'edSeriesOrder', 'edSlug']) {
+    $(id).addEventListener('input', () => {
+      markDirty();
+      // 标题 / 摘要 直接决定预览头部和顶栏，改一个字就跟上
+      if (id === 'edTitle' || id === 'edDesc') {
+        renderEditorPreview();
+        syncNav();
+      }
+    });
   }
   // 更新日期是自动盖章的（见 autoStampUpdated）。用户一动它，
   // 就说明这一篇要自己定日期，之后不再被自动逻辑覆盖 ——
   // 包括清空（= 这篇不标更新日期）
   for (const ev of ['input', 'change']) {
-    $('fUpdated').addEventListener(ev, () => {
+    $('edUpdated').addEventListener(ev, () => {
       state.updatedAuto = false;
       markDirty();
     });
   }
-  TERMS.fCats.onChange(markDirty);
-  TERMS.fTags.onChange(markDirty);
-  $('fDraft').addEventListener('change', markDirty);
-  $('fBody').addEventListener('input', markDirty);
+  TERMS.edCats.onChange(markDirty);
+  TERMS.edTags.onChange(markDirty);
+  $('edDraft').addEventListener('change', markDirty);
 
-  // 正文里 Tab 插入两个空格，不跳焦点
-  $('fBody').addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const t = e.target;
-      const start = t.selectionStart;
-      t.value = t.value.slice(0, start) + '  ' + t.value.slice(t.selectionEnd);
-      t.selectionStart = t.selectionEnd = start + 2;
-      markDirty();
-    }
+  // 来源切换、列表点击、搜索
+  document.querySelectorAll('[data-ev-src]').forEach((b) =>
+    b.addEventListener('click', () => switchEditorSource(b.dataset.evSrc)),
+  );
+  $('evSearch').addEventListener('input', renderEditorList);
+  $('evList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ev-key]');
+    if (!btn) return;
+    const raw = btn.dataset.evKey;
+    // 草稿的 key 是数字 id，文章的 key 是 slug 字符串
+    pickEditorItem(state.editor.src, state.editor.src === 'draft' ? Number(raw) : raw);
   });
 
   // 入库（批量）
@@ -2155,7 +2466,8 @@ function bind() {
     renderBatch();
   });
 
-  bindSourceEditor();
+  bindSourceEditor($('bodySource'), document.getElementById('modalIngest').querySelector('.md-tools'));
+  bindSourceEditor($('edSource'), $('edTools'));
 
   // 窗口尺寸变了，右列可用高度跟着变
   window.addEventListener('resize', fitEditCol);
@@ -2182,12 +2494,15 @@ function bind() {
     if (e.key === 'Escape') {
       if (closeCtx()) return; // 右键菜单开着时，Esc 先收菜单
       if (closeTopModal()) return;
-      if (state.drawer) closeDrawer();
+      if (state.drawer) return closeDrawer();
+      // 编辑界面按 Esc 退回文章墙；但光标在输入框里时不拦，
+      // 打字时误触一下就被弹走太气人
+      if (state.view === 'edit' && !isTyping()) return leaveEditor();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (!$('modalEdit').hidden) save();
+      if (state.view === 'edit') editorSave();
     }
   });
 
@@ -2204,7 +2519,7 @@ function bind() {
 (async function init() {
   applyLayout();
   // 分类 / 标签输入框要先建好，bind() 里会给它们挂「有改动」的回调
-  for (const id of ['gCats', 'gTags', 'fCats', 'fTags']) mountTerms($(id));
+  for (const id of ['gCats', 'gTags', 'edCats', 'edTags']) mountTerms($(id));
   bind();
   await refreshMeta();
   await loadStatus();
@@ -2214,7 +2529,7 @@ function bind() {
   // 直接用地址进来：/#/edit/<文件名> 、/#/ingest 、/#/tags 、/#/categories
   const hash = decodeURIComponent(location.hash || '');
   if (hash.startsWith('#/edit/')) {
-    await openEdit(hash.slice('#/edit/'.length));
+    await openEditor('post', hash.slice('#/edit/'.length));
   } else if (hash === '#/ingest') {
     openModal('ingest');
   } else if (hash === '#/tags' || hash === '#/categories' || hash === '#/trash') {

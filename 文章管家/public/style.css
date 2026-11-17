@@ -712,19 +712,7 @@ select:focus {
   color: var(--danger);
 }
 
-/* ---------- 编辑（现在是个悬浮窗，左右两栏） ---------- */
-
-.editor {
-  display: grid;
-  grid-template-columns: minmax(0, 330px) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-
-.body-panel {
-  display: flex;
-  flex-direction: column;
-}
+/* ---------- 编辑（2026-11-17 起是整页界面，不再是悬浮窗） ---------- */
 
 .panel {
   border: 1px solid var(--line);
@@ -766,16 +754,6 @@ select:focus {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
-}
-
-textarea.body {
-  min-height: 440px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.75;
-  resize: vertical;
-  tab-size: 2;
-  white-space: pre-wrap;
 }
 
 .switch {
@@ -1900,5 +1878,271 @@ body:has(.modal:not([hidden])) .toast.show {
 
   .modal-card {
     max-height: calc(100vh - 20px);
+  }
+}
+
+/* ---------- 编辑界面（2026-11-17，整页，取代原来的编辑悬浮窗） ----------
+ *
+ * 进这个视图时整页不再滚动，三块各自滚：左边文章列、右上的元数据区、右下的源码 / 预览。
+ * 所以 .main 要定高 + overflow:hidden，否则内容一长整页跟着滚，
+ * 源码框和预览框就再也撑不成「可滚动的方块」了。
+ */
+.main[data-view='edit'] {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 22px 28px 24px;
+  overflow: hidden;
+}
+
+.main[data-view='edit'] .toolbar,
+.main[data-view='edit'] .grid {
+  display: none;
+}
+
+.editor-view {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 16px;
+}
+
+/* 左列：来源切换 + 搜索 + 篇目列表 */
+.ev-list-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.ev-src-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ev-src-tabs button {
+  flex: 1;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ev-src-tabs button[aria-current='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ev-src-tabs b {
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-search {
+  margin: 8px 8px 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input-bg);
+}
+
+.ev-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 10px;
+}
+
+.ev-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  margin-bottom: 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.ev-item:hover {
+  background: var(--chip-bg);
+}
+
+.ev-item[aria-current='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.ev-item .nm {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ev-item .sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-list-empty {
+  padding: 22px 10px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 右列 */
+.ev-edit {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+}
+
+.ev-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ev-bar .state {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ev-bar .state.dirty {
+  color: var(--warn);
+}
+
+.ev-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ev-fields {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ev-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-card);
+}
+
+.ev-meta .field {
+  margin-bottom: 0;
+}
+
+/* 日期 / 更新 / 系列 / 序号挤一行；窄了自动折行，不再写死两列 */
+.ev-meta .row {
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+}
+
+.field-tight {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+/* 正文区：左右并排。整页比弹窗宽得多，两栏各 500 上下都放得下，
+   就不必像入库弹窗那样上下叠 —— 写的时候能一路看到排版结果。 */
+.ev-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.ev-cols > .panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px 16px 16px;
+}
+
+.ev-cols .md-preview {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+@media (max-width: 1100px) {
+  /* 窄了就上下排：源码在上、预览在下，各自仍能滚 */
+  .editor-view {
+    grid-template-columns: 1fr;
+    grid-template-rows: 200px minmax(0, 1fr);
+  }
+
+  .ev-cols {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .main[data-view='edit'] {
+    height: auto;
+    overflow: visible;
+    padding: 18px 16px 40px;
+  }
+
+  .editor-view {
+    grid-template-rows: 160px auto;
+  }
+
+  .ev-fields {
+    min-height: 0;
+  }
+
+  .ev-cols {
+    grid-template-rows: 320px 400px;
+  }
+}
+
+/* 标题 / 摘要并排：标题给 0.85 份、摘要 1.15 份，两个都留得住 */
+.ev-title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 14px;
+}
+
+@media (max-width: 860px) {
+  .ev-title-row {
+    grid-template-columns: 1fr;
   }
 }
