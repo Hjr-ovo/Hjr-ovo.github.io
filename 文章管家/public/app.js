@@ -1276,18 +1276,149 @@ function onEditorInput() {
 
 let evPreviewKey = '';
 
+// ---- 原文 / 预览滚动同步（2026-11-17）----
+//
+// 只按滚动比例同步会漂：原文一行挤得下三十多个汉字，预览一行才二十几个，
+// 两边同一段内容占的高度不一样，差距会一路累积到文末。
+// 所以渲染时把「每个顶级块在源码里的字符位置」和「它在预览里的像素位置」
+// 记成锚点，滚动时先判断落在哪两个锚点之间，再在段内线性插值 ——
+// 跨段不累积误差，段内误差又肉眼看不出来。
+const ANCHORS = new WeakMap(); // 预览滚动容器 -> { total, list: [{src, top}] }
+const SYNCED = new WeakSet();
+
+/** 渲染 markdown 到 body，并把锚点记在 preview 这个滚动容器名下 */
+function renderMarkdown(src, body, preview) {
+  if (!window.marked) {
+    body.innerHTML = `<pre>${esc(src)}</pre>`;
+    ANCHORS.delete(preview);
+    return;
+  }
+  const opts = { gfm: true, breaks: false };
+  const md = obsidianToMd(src);
+  const tokens = window.marked.lexer(md, opts);
+  const keep = preview.scrollTop;
+  body.innerHTML = sanitizePreview(window.marked.parser(tokens, opts));
+  // 锚点必须在插进 DOM 之后量；容器不可见时 rect 全是 0，这一轮就不记（同步会退回纯比例）
+  const list = [];
+  if (preview.getClientRects().length) {
+    // 元素在「滚动内容」里的坐标 = 它相对容器可视顶部的偏移 + 容器当前滚了多少。
+    // 这里不能省掉 +scrollTop：重画时滚动条可能停在半截，量出来的全是负值，锚点会整体错位。
+    const pr = preview.getBoundingClientRect();
+    const kids = body.children;
+    let offset = 0;
+    let ni = 0;
+    for (const t of tokens) {
+      const start = offset;
+      offset += (t.raw || '').length;
+      if (t.type === 'space') continue; // 空行不产生元素
+      if (ni >= kids.length) break;
+      const el = kids[ni++];
+      list.push({ src: start, top: el.getBoundingClientRect().top - pr.top + preview.scrollTop });
+    }
+    // 元素数对不上（比如一段原始 HTML 生成多个节点）就别硬套，宁可纯比例
+    const want = tokens.filter((t) => t.type !== 'space').length;
+    if (list.length !== want) list.length = 0;
+  }
+  ANCHORS.set(preview, { total: Math.max(1, md.length), list });
+  preview.scrollTop = keep;
+}
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+/** 源码字符位置 -> 预览像素位置（段内插值） */
+function topOfSrc(list, c) {
+  if (!list.length) return null;
+  if (c <= list[0].src) return list[0].top;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].src <= c) {
+      const a = list[i];
+      const b = list[i + 1];
+      if (!b) return a.top;
+      const t = (c - a.src) / Math.max(1, b.src - a.src);
+      return a.top + (b.top - a.top) * t;
+    }
+  }
+  return list[0].top;
+}
+
+/** 预览像素位置 -> 源码字符位置（段内插值） */
+function srcOfTop(list, top) {
+  if (!list.length) return null;
+  if (top <= list[0].top) return list[0].src;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].top <= top) {
+      const a = list[i];
+      const b = list[i + 1];
+      if (!b) return a.src;
+      const t = (top - a.top) / Math.max(1, b.top - a.top);
+      return a.src + (b.src - a.src) * t;
+    }
+  }
+  return list[0].src;
+}
+
+// 程序设置对面滚动条也会触发对面的 scroll 事件，得认得出「这不是人滚的」。
+// 两个方向各一把锁：滚原文不锁原文自己，否则连续滚动时第二帧就被自己拦掉。
+let lockSrc = 0;
+let lockPv = 0;
+
+function bindScrollSync(srcEl, previewEl) {
+  if (SYNCED.has(srcEl)) return;
+  SYNCED.add(srcEl);
+
+  const follow = (dir) => {
+    const a = ANCHORS.get(previewEl);
+    const maxS = srcEl.scrollHeight - srcEl.clientHeight;
+    const maxP = previewEl.scrollHeight - previewEl.clientHeight;
+    if (!a || maxS <= 0 || maxP <= 0) return;
+
+    if (dir === 'src') {
+      const c = clamp01(srcEl.scrollTop / maxS) * a.total;
+      const top = topOfSrc(a.list, c);
+      lockPv = performance.now() + 140;
+      previewEl.scrollTop = Math.max(0, Math.min(maxP, top == null ? (c / a.total) * maxP : top));
+    } else {
+      const c = srcOfTop(a.list, previewEl.scrollTop);
+      lockSrc = performance.now() + 140;
+      const ratio = c == null ? clamp01(previewEl.scrollTop / maxP) : clamp01(c / a.total);
+      srcEl.scrollTop = ratio * maxS;
+    }
+  };
+
+  // 一帧最多算一次：scroll 事件比帧还密，每次都量就白烧 CPU
+  let rafS = 0;
+  let rafP = 0;
+  srcEl.addEventListener(
+    'scroll',
+    () => {
+      if (rafS || performance.now() < lockSrc) return;
+      rafS = requestAnimationFrame(() => {
+        rafS = 0;
+        follow('src');
+      });
+    },
+    { passive: true },
+  );
+  previewEl.addEventListener(
+    'scroll',
+    () => {
+      if (rafP || performance.now() < lockPv) return;
+      rafP = requestAnimationFrame(() => {
+        rafP = 0;
+        follow('pv');
+      });
+    },
+    { passive: true },
+  );
+}
+
 function renderEditorPreview(force = false) {
   const box = $('edPreviewBody');
   const src = typeof state.editor.body === 'string' ? state.editor.body : '';
   // 切篇 / 切来源才需要整块重画；同一个编辑器里的改动由 force 一路触发
   const key = `${state.editor.src}|${state.editor.key}`;
   if (force || key !== evPreviewKey) {
-    const html = window.marked
-      ? window.marked.parse(obsidianToMd(src), { gfm: true, breaks: false })
-      : `<pre>${esc(src)}</pre>`;
-    const keep = box.scrollTop;
-    box.innerHTML = sanitizePreview(html);
-    box.scrollTop = keep;
+    renderMarkdown(src, box, $('edPreview'));
     evPreviewKey = key;
   }
   $('edPreviewTitle').textContent = $('edTitle').value.trim() || '(无标题)';
@@ -1696,13 +1827,8 @@ function renderBodyPreview(force = false) {
   // 用 rev 而不是长度判断：改一个字长度可能不变，用长度会漏掉这次改动
   const key = `${item.id}|${item.plan ? 1 : 0}|${item.rev || 0}`;
   if (force || key !== previewKey) {
-    const html = window.marked
-      ? window.marked.parse(obsidianToMd(src), { gfm: true, breaks: false })
-      : `<pre>${esc(src)}</pre>`;
-    // 重画会把阅读位置冲回顶部，敲字时每一下都跳回开头就废了
-    const keep = body.scrollTop;
-    body.innerHTML = sanitizePreview(html);
-    body.scrollTop = keep;
+    // 滚动条在 .md-preview 上，不在里面的 .md-body 上 —— 保住的是外层那个
+    renderMarkdown(src, body, $('bodyPreview'));
     previewKey = key;
   }
   updatePreviewHead();
@@ -1877,6 +2003,9 @@ function bindSourceEditor(el, toolsEl) {
     if (act) act();
     el.focus();
   });
+
+  // 两个界面各有一套「源码 + 预览」，绑到各自的预览容器上
+  bindScrollSync(el, el.id === 'edSource' ? $('edPreview') : $('bodyPreview'));
 }
 
 /** 右列高度按弹窗正文区的实际可用空间算。
