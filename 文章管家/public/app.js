@@ -42,11 +42,21 @@ const layout = {
   drawer: Number(localStorage.getItem('mgr.drawerW')) || 0, // 0 = 还没单独调过
 };
 
+/**
+ * 第二列当前的宽度。没单独拖过就按场景给缺省值 ——
+ * 标签 / 分类那列跟左侧栏一样宽，编辑时那列要装文章标题，得宽一档。
+ */
+function drawerWidth() {
+  if (layout.drawer) return layout.drawer;
+  return state && state.view === 'edit' ? 240 : layout.side;
+}
+
 function applyLayout() {
   const root = document.documentElement.style;
   root.setProperty('--side-w', `${layout.side}px`);
-  // 没单独调过时就跟左侧栏一样宽（用户要求"新弹出的这一列和原左侧栏大小相同"）
-  root.setProperty('--drawer-w', `${layout.drawer || layout.side}px`);
+  // 没单独调过时：标签 / 分类那列跟左侧栏一样宽（用户要求"新弹出的这一列和原左侧栏大小相同"），
+  // 编辑时那列加宽到 240（文章标题比分类名长）
+  root.setProperty('--drawer-w', `${drawerWidth()}px`);
 }
 
 /** 绑定一个拖动把手；双击复位 */
@@ -55,7 +65,7 @@ function bindResizer(el, key) {
     if (e.button !== 0) return;
     e.preventDefault();
     const startX = e.clientX;
-    const startW = key === 'side' ? layout.side : layout.drawer || layout.side;
+    const startW = key === 'side' ? layout.side : drawerWidth();
     const [min, max] = LIMIT[key];
 
     el.classList.add('active');
@@ -78,7 +88,9 @@ function bindResizer(el, key) {
   });
 
   el.addEventListener('dblclick', () => {
-    layout[key] = key === 'side' ? 188 : layout.side;
+    // 抽屉复位成 0 = 回到「按场景走缺省值」（标签用左栏宽、编辑用 240），
+    // 直接写死成 layout.side 会让编辑模式永远回不到 240
+    layout[key] = key === 'side' ? 188 : 0;
     applyLayout();
     localStorage.setItem(`mgr.${key}W`, String(layout[key]));
   });
@@ -546,10 +558,32 @@ function renderList() {
   grid.innerHTML = list.map(cardHtml).join('');
 }
 
-// ---------- 第二列：标签 / 分类抽屉 ----------
+// ---------- 第二列：标签 / 分类 / 编辑时的文章列表 ----------
+//
+// 2026-11-17：编辑界面的文章列表从「编辑器内部的一列」搬到这里，
+// 和标签 / 分类共用同一个抽屉壳子 —— 一列、可拖宽、可收起。
+// 抽屉里有两套内容（#drawerBody / #evDrawer），同一时刻只显示一套。
+
+const DRAWER_EDITOR = 'editor';
 
 function openDrawer(kind) {
   state.drawer = kind;
+
+  const isEditor = kind === DRAWER_EDITOR;
+  $('drawerBody').hidden = isEditor;
+  $('evDrawer').hidden = !isEditor;
+  $('drawer').hidden = false;
+  $('resizerDrawer').hidden = false;
+  // 宽度缺省值跟着场景走（编辑 240 / 标签 188），换抽屉要重算一次
+  applyLayout();
+
+  if (isEditor) {
+    $('drawerTitle').textContent = '文章';
+    renderEditorList();
+    syncNav();
+    return;
+  }
+
   state.selected = null;
   $('drawerTitle').textContent = kind === 'trash' ? '回收箱' : KIND_CN[kind];
   // 换抽屉就把搜索条件清掉：从「标签」切到「分类」还留着上一个关键词只会让人困惑
@@ -557,10 +591,7 @@ function openDrawer(kind) {
   $('drawerSearch').placeholder = kind === 'trash' ? '搜索回收箱' : `搜索${KIND_CN[kind]}`;
 
   // 「新建 / 改名 / 删除」全在右键菜单里（回收箱没有这套），这里不用管按钮
-  $('drawer').hidden = false;
-  $('resizerDrawer').hidden = false;
-  // 宽度不用管：applyLayout 里 --drawer-w 取 layout.drawer || layout.side，
-  // 没单独调过就自动等于左侧栏 —— 别在这里把当时的 side 写死，
+  // 宽度不用管：applyLayout 里没单独调过时按场景取缺省值 —— 别在这里把当时的宽度写死，
   // 否则用户之后拖宽左栏，抽屉会僵在旧宽度上不跟。
   renderDrawer();
   syncNav();
@@ -580,7 +611,7 @@ function closeDrawer() {
 
 function renderDrawer() {
   const kind = state.drawer;
-  if (!kind) return;
+  if (!kind || kind === DRAWER_EDITOR) return; // 编辑那套由 renderEditorList 负责
   if (kind === 'trash') return renderTrash();
 
   const box = $('drawerList');
@@ -1089,7 +1120,9 @@ function enterEditorView(src) {
   syncEditorMode();
   $('mainCol').dataset.view = 'edit';
   $('editorView').hidden = false;
-  if (state.drawer) closeDrawer();
+  // 列表在第二列的抽屉里（2026-11-17）：进来就把它带上，
+  // 不再像以前那样把「已经开着的标签抽屉」关掉
+  openDrawer(DRAWER_EDITOR);
   syncNav();
 }
 
@@ -1102,6 +1135,9 @@ function leaveEditor() {
   $('editorView').hidden = true;
   state.current = null;
   state.dirty = false;
+  // 抽屉里装的是文章列表，回文章墙就没意义了；顺手收掉再按新场景算宽度
+  if (state.drawer === DRAWER_EDITOR) closeDrawer();
+  else applyLayout();
   syncNav();
   return true;
 }
@@ -1582,7 +1618,7 @@ async function savePost(force = false) {
   }
 }
 
-/** 左边那一列：来源标签 + 篇目列表 */
+/** 抽屉里的文章列表：来源标签 + 搜索 + 篇目 */
 function renderEditorList() {
   const src = state.editor.src;
   const q = $('evSearch').value.trim().toLowerCase();
@@ -1591,6 +1627,7 @@ function renderEditorList() {
     b.setAttribute('aria-current', String(b.dataset.evSrc === src));
   });
 
+  const all = src === 'draft' ? state.batch : state.posts;
   let rows;
   if (src === 'draft') {
     const dupes = batchDupes();
@@ -1629,6 +1666,9 @@ function renderEditorList() {
         sub: `${p.pubDate || '无日期'} · ${p.chars} 字${p.draft ? ' · 草稿' : ''}`,
       }));
   }
+
+  // 只在搜索时报匹配数；平时留空 —— 界面上不写「怎么用」的说明
+  $('evHint').textContent = q ? `匹配 ${rows.length} / ${all.length} 篇` : '';
 
   if (!rows.length) {
     $('evList').innerHTML = `<div class="ev-list-empty">${src === 'draft' ? '队列里还没有草稿' : '没有文章'}</div>`;
@@ -2296,7 +2336,14 @@ function bind() {
   document.querySelectorAll('.nav-item').forEach((b) =>
     b.addEventListener('click', () => {
       const k = b.dataset.nav;
-      if (k === 'editor') return openEditor();
+      if (k === 'editor') {
+        // 已经在编辑界面：再点一下是把那一列收起来 / 放出来，不是重开一遍
+        if (state.view === 'edit') {
+          if (state.drawer === DRAWER_EDITOR) return closeDrawer();
+          return openDrawer(DRAWER_EDITOR);
+        }
+        return openEditor();
+      }
       // 从编辑界面切走时先问一句，有改动别默默丢掉
       if (!leaveEditor()) return;
       if (k === 'posts') return closeDrawer();
@@ -2425,23 +2472,25 @@ function bind() {
     pickEditorItem(state.editor.src, state.editor.src === 'draft' ? Number(raw) : raw);
   });
 
-  // 拖 .md：整页都能接，松手就入队（不再有独立的入库窗）
-  const edView = $('editorView');
+  // 拖 .md：编辑界面下整屏都能接（列表在抽屉里、编辑器在主区，两边都要收），
+  // 松手就入队。用 document 是因为抽屉不在 #editorView 里面了。
+  // 只认带 Files 的拖拽 —— 文章卡片、标签行是拖文本的，不能一并拦下。
+  const isFileDrag = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+
   for (const ev of ['dragenter', 'dragover']) {
-    edView.addEventListener(ev, (e) => {
-      if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+    document.addEventListener(ev, (e) => {
+      if (state.view !== 'edit' || !isFileDrag(e)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       $('evDrop').classList.add('over');
     });
   }
-  edView.addEventListener('dragleave', (e) => {
-    // 掠过子元素也会触发 dragleave，用 relatedTarget 判是不是真离开
-    if (e.relatedTarget && edView.contains(e.relatedTarget)) return;
-    $('evDrop').classList.remove('over');
+  document.addEventListener('dragleave', (e) => {
+    // 离开窗口时 relatedTarget 才是 null；掠过子元素不算离开
+    if (!e.relatedTarget) $('evDrop').classList.remove('over');
   });
-  edView.addEventListener('drop', (e) => {
-    if (!e.dataTransfer) return;
+  document.addEventListener('drop', (e) => {
+    if (state.view !== 'edit' || !isFileDrag(e)) return;
     e.preventDefault();
     $('evDrop').classList.remove('over');
     handleFiles(e.dataTransfer.files);

@@ -499,6 +499,9 @@ body.resizing {
 input[type='search'],
 input[type='text'],
 input[type='date'],
+/* number 不能漏：它没有 width:100% 时会用浏览器默认宽度（实测 174px），
+   在「序号」这种窄格里会把整页撑出横向滚动条（2026-11-17 抽屉占位后暴露） */
+input[type='number'],
 textarea,
 select {
   border: 1px solid var(--line);
@@ -1457,27 +1460,23 @@ select:focus {
 .editor-view {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
-  gap: 14px;
-}
-
-/* 左列：来源切换 + 搜索 + 篇目列表 */
-.ev-list-col {
   display: flex;
   flex-direction: column;
+}
+
+/* 抽屉里的两组内容（标签/分类 与 编辑的文章列表）二选一显示，
+   各自撑满抽屉剩余高度，列表自己滚 */
+.drawer-body {
+  flex: 1;
   min-height: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg-card);
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .ev-src-tabs {
   display: flex;
   gap: 4px;
-  padding: 8px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 8px 8px;
 }
 
 .ev-src-tabs button {
@@ -1502,21 +1501,10 @@ select:focus {
   font-variant-numeric: tabular-nums;
 }
 
-.ev-search {
-  margin: 8px 8px 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--input-bg);
-}
-
+/* 列表骨架由 .drawer-list 提供（overflow / flex / padding），
+   这里只补一条：滚到头别把整页带着滚 */
 .ev-list {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
   overscroll-behavior: contain;
-  padding: 0 8px 10px;
 }
 
 /* 一行 = 一个 .ev-item，里面装「打开这篇」的按钮和草稿的 ×。
@@ -1732,7 +1720,6 @@ select:focus {
 
   .editor-view {
     grid-template-columns: 1fr;
-    grid-template-rows: 210px auto;
   }
 
   .ev-fields {
@@ -1748,10 +1735,6 @@ select:focus {
 @media (max-width: 860px) {
   .main[data-view='edit'] {
     padding: 14px 14px 32px;
-  }
-
-  .editor-view {
-    grid-template-rows: 170px auto;
   }
 
   .ev-cols {
@@ -1776,14 +1759,15 @@ select:focus {
  * 独立入库窗删掉之后新增的两块：左边拖文件的落点、右上的诊断折叠条。
  */
 
-/* 拖 .md 的落点。整页（#editorView）都能接文件，这块只是把「松手会掉进来」画出来 */
+/* 拖 .md 的落点：压在抽屉底部的一条。整个抽屉都能接文件，
+   这条只是把「松手会掉进来」画出来 */
 .ev-drop {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin: 8px 8px 0;
-  height: 34px;
+  margin: 0 8px 10px;
+  height: 32px;
   border: 1px dashed var(--line);
   border-radius: 8px;
   color: var(--muted);

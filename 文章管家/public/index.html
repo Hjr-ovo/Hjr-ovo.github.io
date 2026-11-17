@@ -46,11 +46,32 @@
           <span id="drawerTitle">标签</span>
           <button class="btn ghost tiny" id="drawerClose" title="收起（Esc）">×</button>
         </div>
-        <div class="drawer-hint" id="drawerHint"></div>
-        <div class="drawer-search">
-          <input type="search" id="drawerSearch" placeholder="搜索标签" autocomplete="off" />
+
+        <!-- ① 标签 / 分类 / 回收箱 -->
+        <div class="drawer-body" id="drawerBody">
+          <div class="drawer-hint" id="drawerHint"></div>
+          <div class="drawer-search">
+            <input type="search" id="drawerSearch" placeholder="搜索标签" autocomplete="off" />
+          </div>
+          <div class="drawer-list" id="drawerList"></div>
         </div>
-        <div class="drawer-list" id="drawerList"></div>
+
+        <!-- ② 编辑：同一列，换成文章列表（2026-11-17：原来是编辑器内部的一列） -->
+        <div class="drawer-body" id="evDrawer" hidden>
+          <div class="ev-src-tabs">
+            <button type="button" data-ev-src="post" aria-current="true">已发布</button>
+            <button type="button" data-ev-src="draft">入库草稿 <b id="evDraftCount">0</b></button>
+          </div>
+          <div class="drawer-hint" id="evHint"></div>
+          <div class="drawer-search">
+            <input type="search" id="evSearch" placeholder="搜索标题" autocomplete="off" />
+          </div>
+          <div class="drawer-list ev-list" id="evList"></div>
+          <div class="ev-drop" id="evDrop">
+            <input type="file" id="fileInput" accept=".md,.markdown,text/markdown" multiple hidden />
+            <strong>拖入 .md</strong>
+          </div>
+        </div>
       </section>
 
       <div class="resizer" id="resizerDrawer" hidden title="拖动调整这一列宽度（双击复位）"></div>
@@ -94,24 +115,12 @@
         <div class="grid" id="postGrid"></div>
 
         <!-- ==================== 编辑界面（整页，2026-11-17）====================
-             左侧导航「编辑」进来的地方，不再是悬浮窗。左边一列是能打开的内容
-             （已发布文章 / 入库队列里还没写的草稿），右边是元数据 + 原文 + 预览。
+             左侧导航「编辑」进来的地方，不再是悬浮窗。能打开的内容（已发布文章 /
+             入库队列里还没写的草稿）在第二列的抽屉里，和「标签 / 分类」用的是同一列；
+             这一区只放编辑器本身：元数据 + 原文 + 预览。
              正文只改「入库的那份」：已发布写回 site/src/content/posts/，
              草稿只改内存里的队列项 —— 拖进来的 .md 源文件一个字节都不动。 -->
         <section class="editor-view" id="editorView" hidden>
-          <aside class="ev-list-col">
-            <div class="ev-drop" id="evDrop">
-              <input type="file" id="fileInput" accept=".md,.markdown,text/markdown" multiple hidden />
-              <strong>拖入 .md</strong>
-            </div>
-            <div class="ev-src-tabs">
-              <button type="button" data-ev-src="post" aria-current="true">已发布</button>
-              <button type="button" data-ev-src="draft">入库草稿 <b id="evDraftCount">0</b></button>
-            </div>
-            <input type="search" class="ev-search" id="evSearch" placeholder="搜索标题" autocomplete="off" />
-            <div class="ev-list" id="evList"></div>
-          </aside>
-
           <div class="ev-edit">
             <div class="ev-bar">
               <span class="chip" id="evSlug"></span>
