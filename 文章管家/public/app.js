@@ -31,6 +31,8 @@ const state = {
   drawer: null, // null | 'tags' | 'categories' | 'trash'
   selected: null, // { kind, name } 抽屉里点中的那一项
   drag: null, // { type:'term'|'post', ... } 当前正在拖的东西
+  // 原文与预览的滚动是否联动（顶部按钮切换，记在 localStorage）
+  scrollSync: localStorage.getItem('mgr.scrollSync') !== '0',
 };
 
 // ---------- 列宽 ----------
@@ -1362,28 +1364,29 @@ function srcOfTop(list, top) {
 let lockSrc = 0;
 let lockPv = 0;
 
+/** 把 srcEl 的位置推给 previewEl（dir='src'），或者反过来（dir='pv'） */
+function syncFollow(srcEl, previewEl, dir) {
+  const a = ANCHORS.get(previewEl);
+  const maxS = srcEl.scrollHeight - srcEl.clientHeight;
+  const maxP = previewEl.scrollHeight - previewEl.clientHeight;
+  if (!a || maxS <= 0 || maxP <= 0) return;
+
+  if (dir === 'src') {
+    const c = clamp01(srcEl.scrollTop / maxS) * a.total;
+    const top = topOfSrc(a.list, c);
+    lockPv = performance.now() + 140;
+    previewEl.scrollTop = Math.max(0, Math.min(maxP, top == null ? (c / a.total) * maxP : top));
+  } else {
+    const c = srcOfTop(a.list, previewEl.scrollTop);
+    lockSrc = performance.now() + 140;
+    const ratio = c == null ? clamp01(previewEl.scrollTop / maxP) : clamp01(c / a.total);
+    srcEl.scrollTop = ratio * maxS;
+  }
+}
+
 function bindScrollSync(srcEl, previewEl) {
   if (SYNCED.has(srcEl)) return;
   SYNCED.add(srcEl);
-
-  const follow = (dir) => {
-    const a = ANCHORS.get(previewEl);
-    const maxS = srcEl.scrollHeight - srcEl.clientHeight;
-    const maxP = previewEl.scrollHeight - previewEl.clientHeight;
-    if (!a || maxS <= 0 || maxP <= 0) return;
-
-    if (dir === 'src') {
-      const c = clamp01(srcEl.scrollTop / maxS) * a.total;
-      const top = topOfSrc(a.list, c);
-      lockPv = performance.now() + 140;
-      previewEl.scrollTop = Math.max(0, Math.min(maxP, top == null ? (c / a.total) * maxP : top));
-    } else {
-      const c = srcOfTop(a.list, previewEl.scrollTop);
-      lockSrc = performance.now() + 140;
-      const ratio = c == null ? clamp01(previewEl.scrollTop / maxP) : clamp01(c / a.total);
-      srcEl.scrollTop = ratio * maxS;
-    }
-  };
 
   // 一帧最多算一次：scroll 事件比帧还密，每次都量就白烧 CPU
   let rafS = 0;
@@ -1391,10 +1394,10 @@ function bindScrollSync(srcEl, previewEl) {
   srcEl.addEventListener(
     'scroll',
     () => {
-      if (rafS || performance.now() < lockSrc) return;
+      if (!state.scrollSync || rafS || performance.now() < lockSrc) return;
       rafS = requestAnimationFrame(() => {
         rafS = 0;
-        follow('src');
+        syncFollow(srcEl, previewEl, 'src');
       });
     },
     { passive: true },
@@ -1402,14 +1405,23 @@ function bindScrollSync(srcEl, previewEl) {
   previewEl.addEventListener(
     'scroll',
     () => {
-      if (rafP || performance.now() < lockPv) return;
+      if (!state.scrollSync || rafP || performance.now() < lockPv) return;
       rafP = requestAnimationFrame(() => {
         rafP = 0;
-        follow('pv');
+        syncFollow(srcEl, previewEl, 'pv');
       });
     },
     { passive: true },
   );
+}
+
+/** 开关按钮：切换联动，重新打开时立刻把预览对到原文当前位置 */
+function setScrollSync(on) {
+  state.scrollSync = on;
+  localStorage.setItem('mgr.scrollSync', on ? '1' : '0');
+  const btn = $('btnEvSync');
+  if (btn) btn.setAttribute('aria-pressed', String(on));
+  if (on) syncFollow($('edSource'), $('edPreview'), 'src');
 }
 
 function renderEditorPreview(force = false) {
@@ -2491,6 +2503,8 @@ function bind() {
   // 编辑界面（整页）
   $('btnEvSave').addEventListener('click', () => editorSave());
 
+  $('btnEvSync').addEventListener('click', () => setScrollSync(!state.scrollSync));
+
   $('btnEvReload').addEventListener('click', async () => {
     if (state.editor.key == null) return;
     if (state.editor.src === 'draft') {
@@ -2650,6 +2664,7 @@ function bind() {
   // 分类 / 标签输入框要先建好，bind() 里会给它们挂「有改动」的回调
   for (const id of ['gCats', 'gTags', 'edCats', 'edTags']) mountTerms($(id));
   bind();
+  $('btnEvSync').setAttribute('aria-pressed', String(state.scrollSync));
   await refreshMeta();
   await loadStatus();
   await loadPosts();

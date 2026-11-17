@@ -2035,6 +2035,20 @@ body:has(.modal:not([hidden])) .toast.show {
   color: var(--warn);
 }
 
+/* 同步滚动开关：开着用 accent 描边，关着退回普通 ghost 按钮 ——
+   「已启用」和「就是个按钮」得一眼分得出来，不然不知道自己点没点上 */
+#btnEvSync[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#btnEvSync[aria-pressed='true']:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  filter: brightness(1.04);
+}
+
 .ev-empty {
   flex: 1;
   display: grid;
