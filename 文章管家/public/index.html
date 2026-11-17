@@ -33,7 +33,6 @@
         <div class="brand"><i></i>文章管家</div>
         <button class="nav-item" data-nav="posts" aria-current="true">文章</button>
         <button class="nav-item" data-nav="editor">编辑</button>
-        <button class="nav-item" data-nav="ingest">入库</button>
         <button class="nav-item" data-nav="tags">标签</button>
         <button class="nav-item" data-nav="categories">分类</button>
         <button class="nav-item" data-nav="trash">回收箱</button>
@@ -89,7 +88,7 @@
           </select>
           <span class="grow"></span>
           <button class="btn" id="btnReload">刷新</button>
-          <button class="btn primary" id="btnOpenIngest">入库新文章</button>
+          <button class="btn primary" id="btnOpenIngest">导入 .md</button>
         </div>
 
         <div class="grid" id="postGrid"></div>
@@ -101,6 +100,10 @@
              草稿只改内存里的队列项 —— 拖进来的 .md 源文件一个字节都不动。 -->
         <section class="editor-view" id="editorView" hidden>
           <aside class="ev-list-col">
+            <div class="ev-drop" id="evDrop">
+              <input type="file" id="fileInput" accept=".md,.markdown,text/markdown" multiple hidden />
+              <strong>拖入 .md</strong>
+            </div>
             <div class="ev-src-tabs">
               <button type="button" data-ev-src="post" aria-current="true">已发布</button>
               <button type="button" data-ev-src="draft">入库草稿 <b id="evDraftCount">0</b></button>
@@ -114,9 +117,17 @@
               <span class="chip" id="evSlug"></span>
               <span class="grow"></span>
               <span class="state" id="evState"></span>
+              <!-- 诊断（只有入库草稿有）：折叠时就是一行小字，展开浮在正文上 -->
+              <details class="ev-checks" id="edChecksBox" hidden>
+                <summary><span id="edChecksSum">检查</span></summary>
+                <div class="checks" id="edChecks"></div>
+              </details>
               <button class="btn ghost" id="btnEvSync" type="button" aria-pressed="true">同步滚动</button>
               <button class="btn ghost" id="btnEvReload" type="button">重新读盘</button>
               <button class="btn" id="btnEvOpenSite" type="button">在站点打开</button>
+              <button class="btn" id="btnDraftClear" type="button" hidden>清空队列</button>
+              <button class="btn" id="btnDraftOne" type="button" hidden>写入这一篇</button>
+              <button class="btn primary" id="btnDraftAll" type="button" hidden disabled>写入全部</button>
               <button class="btn primary" id="btnEvSave" type="button">保存（Ctrl+S）</button>
             </div>
 
@@ -129,6 +140,7 @@
                   <div class="field">
                     <label for="edTitle">标题</label>
                     <input type="text" id="edTitle" />
+                    <div class="picker" id="edPickTitle"></div>
                   </div>
                   <div class="field">
                     <label for="edDesc">摘要</label>
@@ -136,12 +148,14 @@
                   </div>
                 </div>
 
+                <!-- 日期 / 更新 / 系列 / 序号 / 文件名挤一行：草稿还要多出文件名这一项，
+                     再单开一行正文区就要矮掉五十多像素 -->
                 <div class="row">
                   <div class="field">
                     <label for="edDate">发布日期</label>
                     <input type="date" id="edDate" />
                   </div>
-                  <div class="field">
+                  <div class="field" id="edUpdatedField">
                     <label for="edUpdated">更新日期</label>
                     <input type="date" id="edUpdated" />
                   </div>
@@ -152,6 +166,11 @@
                   <div class="field">
                     <label for="edSeriesOrder">序号</label>
                     <input type="number" id="edSeriesOrder" min="0" step="1" />
+                  </div>
+                  <div class="field" id="edSlugField" hidden>
+                    <label for="edSlug">文件名</label>
+                    <input type="text" id="edSlug" spellcheck="false" />
+                    <div class="picker" id="edPickSlug"></div>
                   </div>
                 </div>
 
@@ -171,11 +190,6 @@
                       <span>不发布</span>
                     </label>
                   </div>
-                </div>
-
-                <div class="field" id="edSlugField" hidden>
-                  <label for="edSlug">文件名</label>
-                  <input type="text" id="edSlug" spellcheck="false" />
                 </div>
               </div>
 
@@ -216,156 +230,6 @@
           </div>
         </section>
       </main>
-    </div>
-
-    <!-- ==================== 入库悬浮窗 ====================
-         2026-11-04 起支持批量：拖一批 .md 进来，左边排队、右边逐篇看诊断改详情，
-         最后「写入全部」。只导入一篇时也走这里，队列里就一行。 -->
-    <div class="modal" id="modalIngest" hidden>
-      <div class="modal-mask" data-close="ingest"></div>
-      <div class="modal-card wide">
-        <header class="modal-head">
-          <strong>入库文章</strong>
-          <span class="grow"></span>
-          <button class="btn ghost tiny" data-close="ingest" title="关闭（Esc）">×</button>
-        </header>
-
-        <div class="modal-body">
-          <div class="drop" id="drop">
-            <strong id="dropTitle">把 .md 拖到这里</strong>
-            <input type="file" id="fileInput" accept=".md,.markdown,text/markdown" multiple hidden />
-          </div>
-
-          <div id="ingestBody" hidden>
-            <div class="batch">
-              <!-- 左：导入队列 -->
-              <aside class="batch-side">
-                <div class="batch-head">
-                  <span>队列 <b id="batchCount">0</b> 篇</span>
-                  <button class="btn ghost tiny" id="btnClearBatch" title="清空队列">清空</button>
-                </div>
-                <div class="batch-list" id="batchList"></div>
-              </aside>
-
-              <!-- 右：选中那一篇的详情 -->
-              <div class="batch-main">
-                <div class="batch-empty" id="batchEmpty"></div>
-
-                <div id="batchDetail" hidden>
-                  <div class="two-col">
-                    <div class="panel">
-                      <h2>诊断</h2>
-                      <div class="checks" id="checks"></div>
-                    </div>
-
-                    <div class="panel">
-                      <h2>起名与归类</h2>
-
-                      <div class="field">
-                        <label for="gSlug">文件名</label>
-                        <input type="text" id="gSlug" spellcheck="false" />
-                        <div class="hint" id="slugPreview">/posts/…/</div>
-                        <div class="picker" id="pickSlug"></div>
-                      </div>
-
-                      <div class="field">
-                        <label for="gTitle">标题</label>
-                        <input type="text" id="gTitle" />
-                        <div class="picker" id="pickTitle"></div>
-                      </div>
-
-                      <div class="field">
-                        <label for="gDesc">摘要</label>
-                        <textarea id="gDesc" rows="3"></textarea>
-                        <div class="hint" id="descHint"></div>
-                      </div>
-
-                      <div class="row">
-                        <div class="field">
-                          <label for="gDate">发布日期</label>
-                          <input type="date" id="gDate" />
-                        </div>
-                        <div class="field">
-                          <label>分类</label>
-                          <div class="terms" id="gCats" data-kind="categories" data-placeholder="输入可搜索，回车新建"></div>
-                        </div>
-                      </div>
-
-                      <div class="field">
-                    <label>标签</label>
-                    <div class="terms" id="gTags" data-kind="tags" data-placeholder="输入可搜索，回车新建"></div>
-                      </div>
-
-                      <div class="row">
-                        <div class="field">
-                          <label for="gSeries">系列</label>
-                          <input type="text" id="gSeries" spellcheck="false" />
-                        </div>
-                        <div class="field">
-                          <label for="gSeriesOrder">序号</label>
-                          <input type="number" id="gSeriesOrder" min="0" step="1" />
-                        </div>
-                      </div>
-
-                      <div class="field">
-                        <label class="switch">
-                          <input type="checkbox" id="gDraft" />
-                          <span>存为草稿</span>
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- 右列（2026-11-17）：上半是可编辑的 markdown 原文，下半是渲染预览。
-                       源码是唯一编辑入口，预览跟着它实时重画 —— 不做双向绑定，
-                       预览里改字再回写源码需要真 WYSIWYG，这里不碰。 -->
-                  <div class="edit-col">
-                    <div class="panel source-panel">
-                      <div class="panel-head">
-                        <h2>原文</h2>
-                        <span class="grow"></span>
-                        <span class="src-stats" id="srcStats"></span>
-                      </div>
-                      <div class="md-tools">
-                        <button type="button" class="md-tool" data-md="bold"><b>B</b></button>
-                        <button type="button" class="md-tool" data-md="italic"><i>I</i></button>
-                        <button type="button" class="md-tool" data-md="code">&lt;/&gt;</button>
-                        <button type="button" class="md-tool wide" data-md="link">链接</button>
-                        <button type="button" class="md-tool wide" data-md="quote">引用</button>
-                        <button type="button" class="md-tool wide" data-md="ul">列表</button>
-                        <button type="button" class="md-tool wide" data-md="ol">序号</button>
-                        <button type="button" class="md-tool wide" data-md="h2">标题</button>
-                      </div>
-                      <textarea class="md-source" id="bodySource" spellcheck="false"></textarea>
-                    </div>
-
-                    <div class="panel preview-panel">
-                      <div class="panel-head">
-                        <h2>预览</h2>
-                      </div>
-                      <div class="md-preview" id="bodyPreview">
-                        <div class="md-preview-head">
-                          <h1 id="previewTitle"></h1>
-                          <p id="previewDesc"></p>
-                        </div>
-                        <article class="md-body" id="previewBody"></article>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <footer class="modal-foot">
-          <span class="state" id="ingestState">还没有文件</span>
-          <span class="grow"></span>
-          <button class="btn" data-close="ingest">关闭</button>
-          <button class="btn" id="btnIngestOne" disabled>只写这一篇</button>
-          <button class="btn primary" id="btnIngest" disabled>写入全部</button>
-        </footer>
-      </div>
     </div>
 
 

@@ -2,7 +2,7 @@
 //
 // 界面三条规矩（2026-10-31 按用户要求重做）：
 //   1. 中间**始终**是全部文章的格子墙，切导航不会把它换走
-//   2. 入库和编辑是盖在中间的悬浮窗，不是"页面"
+//   2. 编辑（含入库）是整页界面，2026-11-17 起不再有悬浮窗
 //   3. 标签 / 分类是第二列抽屉，可以拖东西进去，也可以从里面拖出来
 //
 // 数据依旧全部来自后端现读磁盘，前端只留「哪篇开着、开着的哈希」这类临时状态。
@@ -27,7 +27,6 @@ const state = {
   // 编辑界面当前打开的东西：src = 'post'（已发布）| 'draft'（入库队列里还没写的）
   editor: { src: 'post', key: null, body: null },
   batch: [], // 入库队列：[{ id, filename, raw, plan, form, status, error }]
-  batchSel: null, // 队列里选中的那一篇的 id
   drawer: null, // null | 'tags' | 'categories' | 'trash'
   selected: null, // { kind, name } 抽屉里点中的那一项
   drag: null, // { type:'term'|'post', ... } 当前正在拖的东西
@@ -327,8 +326,8 @@ function mountTerms(el) {
 /** 把最新的分类 / 标签候选喂给所有输入框 */
 function syncTermOptions() {
   if (!state.meta) return;
-  for (const id of ['gCats', 'edCats']) TERMS[id]?.setOptions(state.meta.categories || []);
-  for (const id of ['gTags', 'edTags']) TERMS[id]?.setOptions(state.meta.tags || []);
+  TERMS.edCats?.setOptions(state.meta.categories || []);
+  TERMS.edTags?.setOptions(state.meta.tags || []);
 }
 
 // ---------- 白天 / 黑夜 ----------
@@ -540,7 +539,7 @@ function renderList() {
         : '没有匹配的文章'
     }</div>`;
     const b = $('emptyIngest');
-    if (b) b.addEventListener('click', () => openModal('ingest'));
+    if (b) b.addEventListener('click', () => openEditor('draft'));
     return;
   }
 
@@ -1056,49 +1055,30 @@ function bindDrag() {
   });
 }
 
-// ---------- 悬浮窗 ----------
-
-const MODAL_ID = { ingest: 'modalIngest' };
-
-function openModal(name) {
-  const el = $(MODAL_ID[name]);
-  if (!el) return;
-  el.hidden = false;
-  document.body.style.overflow = 'hidden';
-}
-
-function closeModal(name) {
-  const el = $(MODAL_ID[name]);
-  if (!el) return;
-  el.hidden = true;
-  if (!document.querySelector('.modal:not([hidden])')) document.body.style.overflow = '';
-}
-
-function closeTopModal() {
-  const open = [...document.querySelectorAll('.modal')].filter((m) => !m.hidden);
-  if (open.length === 0) return false;
-  // 只剩入库这一个悬浮窗了（编辑已改成整页界面）
-  if (!confirmLeaveIngest()) return true;
-  resetIngest();
-  closeModal('ingest');
-  return true;
-}
-
 // ---------- 编辑（整页界面，2026-11-17）----------
 //
-// 原来是个悬浮窗，2026-11-17 按用户要求拆成整页：左侧导航「编辑」进来。
+// 2026-11-17 按用户要求从悬浮窗拆成整页：左侧导航「编辑」进来。
 // 能打开两类东西，共用同一块编辑区和同一套源码编辑器：
 //   post   已发布文章 —— 保存走 PUT /api/posts/:slug，写回 site/src/content/posts/
-//   draft  入库队列里还没写盘的草稿 —— 保存只改内存里的队列项，
-//          还要回「入库」点「写入全部」才真的落盘
+//   draft  拖进来还没写盘的草稿 —— 改动直接进内存里的队列项，
+//          点「写入全部」才真的落盘
 // 拖进来的那个 .md 源文件自始至终一个字节都不动。
 
-/** 进整页编辑界面。给了 key 就打开那一篇，没给就打开列表第一篇 */
-async function openEditor(src = 'post', key = null) {
+/** 进整页编辑界面。给了 key 就打开那一篇，没给就接着上次那篇。
+ *  不给 src 就留在原来那一栏 —— 改草稿时切去文章墙看一眼再回来，
+ *  不该被弹回「已发布」。草稿队列空了才退回已发布。 */
+async function openEditor(src = null, key = null) {
+  if (src == null && state.editor.src === 'draft' && state.batch.length === 0) src = 'post';
   enterEditorView(src);
   renderEditorList();
 
-  if (key == null) key = firstEditorKey();
+  if (key == null) {
+    const kept = state.editor.key;
+    const alive =
+      kept != null &&
+      (state.editor.src === 'draft' ? !!batchItem(kept) : state.posts.some((p) => p.slug === kept));
+    key = alive ? kept : firstEditorKey();
+  }
   if (key == null) return clearEditorPane();
   await pickEditorItem(state.editor.src, key);
 }
@@ -1106,6 +1086,7 @@ async function openEditor(src = 'post', key = null) {
 function enterEditorView(src) {
   if (src) state.editor.src = src === 'draft' ? 'draft' : 'post';
   state.view = 'edit';
+  syncEditorMode();
   $('mainCol').dataset.view = 'edit';
   $('editorView').hidden = false;
   if (state.drawer) closeDrawer();
@@ -1182,6 +1163,10 @@ async function loadEditorPost(slug) {
   $('edSource').value = post.body;
 
   showEditorPane();
+  syncEditorMode();
+  renderDraftChecks(null);
+  $('edPickSlug').innerHTML = '';
+  $('edPickTitle').innerHTML = '';
   setEvState('没有改动');
   syncSourceStats();
   renderEditorPreview(true);
@@ -1217,17 +1202,54 @@ function loadEditorDraft(id) {
   $('evSlug').textContent = `${f.slug || '还没起名'}.md`;
   $('edSource').value = body;
 
+  const p = it.plan || {};
+  $('edPickSlug').innerHTML = (p.slugCandidates || [])
+    .filter((x) => x !== f.slug)
+    .map((x) => `<span class="chip click" data-slug="${esc(x)}">${esc(x)}</span>`)
+    .join('');
+  $('edPickTitle').innerHTML = (p.altTitles || [])
+    .filter((x) => x.value !== f.title)
+    .map((x) => `<span class="chip click" data-title="${esc(x.value)}">${esc(x.label)}</span>`)
+    .join('');
+
   showEditorPane();
-  setEvState(it.error ? `这篇没分析成功：${it.error}` : '没有改动');
+  syncEditorMode();
+  renderDraftChecks(it);
+  setEvState(
+    it.status === 'analyzing'
+      ? '正在分析…'
+      : it.status === 'error'
+        ? '这篇没分析成功，改完标题摘要也能写'
+        : '改动直接进队列，点「写入」才落盘',
+  );
   syncSourceStats();
   renderEditorPreview(true);
   renderEditorList();
+  updateDraftButtons();
   syncNav();
 }
 
 function showEditorPane() {
   $('evEmpty').hidden = true;
   $('evFields').hidden = false;
+}
+
+/** 两个来源的按钮组不一样：
+ *  已发布 —— 重新读盘 / 在站点打开 / 保存；
+ *  草稿   —— 清空队列 / 写入这一篇 / 写入全部。
+ *  同步滚动两边都要，留着不动。 */
+function syncEditorMode() {
+  const draft = state.editor.src === 'draft';
+  $('btnEvReload').hidden = draft;
+  $('btnEvOpenSite').hidden = draft;
+  $('btnEvSave').hidden = draft;
+  // 草稿还没发出去，没有「更新日期」这回事，这一格让给文件名
+  $('edUpdatedField').hidden = draft;
+  $('btnDraftClear').hidden = !draft;
+  $('btnDraftOne').hidden = !draft;
+  $('btnDraftAll').hidden = !draft;
+  $('evDrop').classList.toggle('on', draft);
+  if (!draft) updateDraftButtons();
 }
 
 function clearEditorPane() {
@@ -1237,6 +1259,8 @@ function clearEditorPane() {
   $('evFields').hidden = true;
   $('evEmpty').hidden = false;
   $('evSlug').textContent = '';
+  renderDraftChecks(null);
+  syncEditorMode();
   setEvState('');
   syncNav();
 }
@@ -1266,12 +1290,54 @@ function markDirty() {
   setEvState('有未保存的改动（Ctrl+S 保存）', true);
 }
 
+/** 草稿改了就直接进队列：它本来就在内存里，没有「保存」这一步。
+ *  标题 / 摘要 / 文件名会影响左列那一行，所以顺带重画列表。 */
+function onDraftChange() {
+  const it = flushEditorDraft();
+  if (!it) return;
+  it.rev = (it.rev || 0) + 1;
+  state.dirty = false;
+  $('evSlug').textContent = `${it.form.slug || '还没起名'}.md`;
+  setEvState('改动直接进队列，点「写入」才落盘');
+  renderEditorList();
+  updateDraftButtons();
+}
+
+/** 从队列里拿掉一篇。正开着的那篇被拿掉就换下一篇，队列空了就清空右栏 */
+async function removeDraft(id) {
+  const idx = state.batch.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  const wasOpen = state.editor.key === id;
+  state.batch.splice(idx, 1);
+  const next = state.batch[Math.min(idx, state.batch.length - 1)];
+  if (wasOpen) {
+    state.dirty = false;
+    await pickEditorItem('draft', next ? next.id : null);
+  }
+  renderEditorList();
+  updateDraftButtons();
+}
+
 /** 整页编辑界面的源码改动：记账 + 延迟重画预览。
  *  每敲一键重排一次长文档会卡，160ms 攒一批。 */
 function onEditorInput() {
   if (state.editor.key == null) return;
   state.editor.body = $('edSource').value;
-  markDirty();
+
+  const it = draftItem();
+  if (it) {
+    // 草稿没有「保存」：正文直接进队列里那一份。列表只在「正文已改」
+    // 这个标记第一次出现时重画，否则每敲一键都重建一遍左列，看着闪
+    const first = typeof it.body !== 'string';
+    it.body = state.editor.body;
+    it.rev = (it.rev || 0) + 1;
+    state.dirty = false;
+    setEvState('改动直接进队列，点「写入」才落盘');
+    if (first) renderEditorList();
+  } else {
+    markDirty();
+  }
+
   clearTimeout(sourceTimer);
   sourceTimer = setTimeout(() => renderEditorPreview(true), 160);
 }
@@ -1443,37 +1509,19 @@ async function editorSave(force = false) {
   return savePost(force);
 }
 
-/** 草稿：只改队列里那一项，不碰磁盘 */
+/** 草稿：只改内存里那一项，不碰磁盘。编辑时已经在实时回写了，
+ *  这里主要给 Ctrl+S 一个着落 —— 点了就把最新值再按一遍、给个反馈。 */
 function saveDraft() {
-  const it = batchItem(state.editor.key);
+  const it = flushEditorDraft();
   if (!it) return;
-
-  const slug = $('edSlug').value.trim();
-  it.form = {
-    ...it.form,
-    slug: slug || it.form.slug,
-    title: $('edTitle').value.trim(),
-    desc: $('edDesc').value.trim(),
-    date: $('edDate').value,
-    cats: TERMS.edCats.get(),
-    tags: TERMS.edTags.get(),
-    draft: $('edDraft').checked,
-    series: $('edSeries').value.trim(),
-    seriesOrder: $('edSeriesOrder').value === '' ? '' : Number($('edSeriesOrder').value),
-  };
-  it.body = state.editor.body;
   it.rev = (it.rev || 0) + 1;
   state.dirty = false;
 
-  $('evSlug').textContent = `${it.form.slug}.md`;
-  setEvState('已存进队列，回「入库」点写入才落盘');
+  $('evSlug').textContent = `${it.form.slug || '还没起名'}.md`;
+  setEvState('已存进队列，点「写入」才落盘');
   renderEditorList();
-  // 入库弹窗里那一份也跟着更新，切回去看到的是改后的
-  if (!$('modalIngest').hidden) {
-    renderBatch();
-    if (state.batchSel === it.id) fillBatchForm(it);
-  }
-  toast('草稿已更新');
+  updateDraftButtons();
+  toast('草稿已存入队列');
 }
 
 /** 已发布：写回 site/src/content/posts/ 那份 md */
@@ -1545,6 +1593,7 @@ function renderEditorList() {
 
   let rows;
   if (src === 'draft') {
+    const dupes = batchDupes();
     rows = state.batch
       .filter((it) => {
         if (!q) return true;
@@ -1553,14 +1602,23 @@ function renderEditorList() {
       .map((it) => ({
         key: String(it.id),
         name: (it.form && it.form.title) || it.filename,
+        // 副标题按「最需要知道的事」排：状态 > 文件名 > 摘要。这列窄，后半截会被截掉
         sub:
           it.status === 'analyzing'
-            ? '分析中'
-            : it.status === 'done'
-              ? '已写入'
-              : typeof it.body === 'string'
-                ? '正文已改'
-                : '待写入',
+            ? '正在分析…'
+            : it.status === 'error'
+              ? '没分析成功'
+              : it.status === 'done'
+                ? '已写入'
+                : [
+                    typeof it.body === 'string' ? '正文已改' : '',
+                    it.form.slug || '还没起名',
+                    it.form.desc ? '有摘要' : '缺摘要',
+                    dupes.has(it.form.slug) ? '同批重名' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+        removable: true,
       }));
   } else {
     rows = state.posts
@@ -1579,11 +1637,16 @@ function renderEditorList() {
 
   const cur = state.editor.key == null ? '' : String(state.editor.key);
   $('evList').innerHTML = rows
-    .map(
-      (r) =>
-        `<button type="button" class="ev-item" data-ev-key="${esc(r.key)}"${r.key === cur ? ' aria-current="true"' : ''}>` +
-        `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.sub)}</span></button>`,
-    )
+    .map((r) => {
+      const body =
+        `<button type="button" class="ev-open" data-ev-key="${esc(r.key)}"${r.key === cur ? ' aria-current="true"' : ''}>` +
+        `<span class="nm">${esc(r.name)}</span><span class="sub">${esc(r.sub)}</span></button>`;
+      // 草稿那栏每行给个 ×：拖错一篇不用清空整个队列
+      const x = r.removable
+        ? `<span class="ev-x" data-ev-remove="${esc(r.key)}" title="从队列移除">×</span>`
+        : '';
+      return `<div class="ev-item${r.key === cur ? ' on' : ''}">${body}${x}</div>`;
+    })
     .join('');
 }
 
@@ -1598,20 +1661,21 @@ async function refreshMeta() {
   }
 }
 
-// ---------- 入库（批量） ----------
+// ---------- 入库草稿 ----------
 //
-// 2026-11-04 起一次可以拖多篇。三件事要照顾到：
-//   1. 队列和详情分开：左边挑一篇、右边改它的标题摘要分类标签，切走再切回来不丢
-//   2. 分析串行（一篇一篇来）：队列里能看见「分析中」逐个变成「待写入」
+// 2026-11-04 起一次可以拖多篇，2026-11-17 起整个入库流程并进「编辑」页：
+//   拖 .md 进左列 → 入队分析 → 在右边改元数据和正文 → 「写入全部」落盘。
+//   1. 队列在左列、详情在右边，切走再切回来不丢
+//   2. 分析串行（一篇一篇来）：列表里「分析中」逐个变成「待写入」
 //   3. 写入走 /api/ingest-batch，服务端逐篇写 —— 一篇不合格不影响其余
 //
 // 队列项状态：analyzing（分析中）→ ready（待写入）→ done（已写入）／ error（没成功）
 
 let batchSeq = 0;
 
-function renderChecks(checks) {
+function renderChecks(box, checks) {
   const markOf = { error: '错误', warn: '注意', info: '说明', ok: '正常' };
-  $('checks').innerHTML = checks
+  box.innerHTML = checks
     .map((c) => `<div class="check ${c.level}"><span class="mark">${markOf[c.level] || '·'}</span><span>${esc(c.text)}</span></div>`)
     .join('');
 }
@@ -1620,11 +1684,12 @@ function batchItem(id) {
   return state.batch.find((x) => x.id === id) || null;
 }
 
-function currentBatchItem() {
-  return batchItem(state.batchSel);
+/** 编辑界面正打开的那篇草稿（没开草稿时是 null） */
+function draftItem() {
+  return state.editor.src === 'draft' ? batchItem(state.editor.key) : null;
 }
 
-/** 本批里出现两次以上的文件名。写的时候服务端会自动加 -2，队列里先提醒一句 */
+/** 本批里出现两次以上的文件名。写的时候服务端会自动加 -2，列表里先提醒一句 */
 function batchDupes() {
   const count = new Map();
   for (const it of state.batch) {
@@ -1634,90 +1699,95 @@ function batchDupes() {
   return new Set([...count].filter(([, n]) => n > 1).map(([s]) => s));
 }
 
-function renderBatch() {
-  const dupes = batchDupes();
-  $('batchList').innerHTML = state.batch
-    .map((it) => {
-      const title = it.form.title || it.filename;
-      let sub;
-      if (it.status === 'done') sub = `已写入 /posts/${esc(it.form.slug)}/`;
-      else if (it.status === 'error') sub = esc(it.error || '没成功');
-      else if (it.status === 'analyzing') sub = '正在分析…';
-      else {
-        // 「正文已改」放最前：队列这一列窄，副标题后半截常被截掉
-        const bits = [];
-        if (typeof it.body === 'string') bits.push('正文已改');
-        bits.push(esc(it.form.slug || '还没起名'), it.form.desc ? '有摘要' : '缺摘要');
-        sub = bits.join(' · ');
-      }
-      const dupe = dupes.has(it.form.slug) ? ' <span class="bi-warn">同批重名，写时加序号</span>' : '';
-      return `<div class="batch-item ${it.id === state.batchSel ? 'active' : ''} ${it.status}" data-batch-item="${it.id}">
-        <span class="bi-dot"></span>
-        <div class="bi-text">
-          <div class="bi-title">${esc(title)}</div>
-          <div class="bi-sub">${sub}${dupe}</div>
-        </div>
-        <button class="bi-x" data-batch-remove="${it.id}" title="从队列移除">×</button>
-      </div>`;
-    })
-    .join('');
-  $('batchCount').textContent = String(state.batch.length);
-  updateIngestButtons();
+/** 草稿的诊断项：状态问题排最前，然后是分析给出的检查 */
+function draftChecks(it) {
+  const list = [];
+  if (it.status === 'error' && it.error) list.push({ level: 'error', text: it.error });
+  if (it.status === 'analyzing') list.push({ level: 'info', text: '正在分析…' });
+  if (typeof it.body === 'string') list.push({ level: 'info', text: '正文改过，检查结果仍按原文算' });
+  for (const c of (it.plan && it.plan.checks) || []) list.push(c);
+  return list;
 }
 
-function updateIngestButtons() {
-  const ready = state.batch.filter((x) => x.status === 'ready');
-  const cur = currentBatchItem();
-
-  $('btnIngest').disabled = ready.length === 0;
-  $('btnIngest').textContent = ready.length > 1 ? `写入全部（${ready.length} 篇）` : '写入站点';
-  $('btnIngestOne').disabled = !(cur && cur.status === 'ready');
-
-  const analyzing = state.batch.filter((x) => x.status === 'analyzing').length;
-  const done = state.batch.filter((x) => x.status === 'done').length;
-  const bad = state.batch.filter((x) => x.status === 'error').length;
-
-  const parts = [];
-  if (state.batch.length === 0) parts.push('还没有文件');
-  else {
-    parts.push(`队列 ${state.batch.length} 篇`);
-    if (analyzing) parts.push(`分析中 ${analyzing}`);
-    parts.push(`待写 ${ready.length}`);
-    if (done) parts.push(`已写 ${done}`);
-    if (bad) parts.push(`有问题 ${bad}`);
+/** 折叠条上的摘要：有错误 / 注意时把条数顶出来，平时只说多少项 */
+function renderDraftChecks(it) {
+  const wrap = $('edChecksBox');
+  if (!it) {
+    wrap.hidden = true;
+    $('edChecks').innerHTML = '';
+    return;
   }
-  const el = $('ingestState');
-  el.textContent = parts.join(' · ');
-  el.className = 'state' + (bad ? ' dirty' : '');
+  wrap.hidden = false;
+  const list = draftChecks(it);
+  const bad = list.filter((c) => c.level === 'error').length;
+  const warn = list.filter((c) => c.level === 'warn').length;
+  wrap.dataset.level = bad ? 'error' : warn ? 'warn' : 'ok';
+  $('edChecksSum').textContent = bad
+    ? `${bad} 个错误 · 共 ${list.length} 项`
+    : warn
+      ? `${warn} 条注意 · 共 ${list.length} 项`
+      : `检查 ${list.length} 项`;
+  renderChecks($('edChecks'), list);
 }
 
-/** 把表单当前值写回选中那一篇（切走、写入前都要先做这一步） */
-function flushBatchForm() {
-  const item = currentBatchItem();
-  if (!item || !item.plan || item.status === 'done') return;
-  item.form = {
-    slug: $('gSlug').value.trim(),
-    title: $('gTitle').value,
-    desc: $('gDesc').value,
-    date: $('gDate').value,
-    cats: TERMS.gCats.get(),
-    tags: TERMS.gTags.get(),
-    draft: $('gDraft').checked,
-    series: $('gSeries').value.trim(),
-    seriesOrder: $('gSeriesOrder').value,
+/** 写入按钮与左列篇数：任何会影响「能不能写」的动作之后都要过一遍 */
+function updateDraftButtons() {
+  const ready = state.batch.filter((x) => x.status === 'ready');
+  const cur = draftItem();
+  $('evDraftCount').textContent = String(state.batch.length);
+  $('btnDraftOne').disabled = !(cur && cur.status === 'ready');
+  $('btnDraftAll').disabled = ready.length === 0;
+  $('btnDraftAll').textContent = ready.length > 1 ? `写入全部（${ready.length} 篇）` : '写入站点';
+}
+
+/** 把右边表单和正文写回当前草稿。草稿只在内存里，改了就该立刻进队列，
+ *  否则「切走再切回来」和「直接点写入」都会拿到旧的。 */
+function flushEditorDraft() {
+  const it = draftItem();
+  if (!it) return null;
+  if (it.status === 'done') return it; // 已写入的不再改，免得显示的和文件里的对不上
+  it.form = {
+    ...it.form,
+    slug: $('edSlug').value.trim() || it.form.slug,
+    title: $('edTitle').value.trim(),
+    desc: $('edDesc').value.trim(),
+    date: $('edDate').value,
+    cats: TERMS.edCats.get(),
+    tags: TERMS.edTags.get(),
+    draft: $('edDraft').checked,
+    series: $('edSeries').value.trim(),
+    seriesOrder: $('edSeriesOrder').value === '' ? '' : Number($('edSeriesOrder').value),
   };
+  // 只有真在源码栏里动过才把正文换成新的一份：
+  // 打开草稿时会把它铺进编辑器，那不算改动，原样递 raw 才能逐字节不变
+  const loaded = previewSource(it);
+  if (typeof state.editor.body === 'string' && state.editor.body !== loaded) {
+    it.body = state.editor.body;
+  }
+  return it;
+}
+
+/** 队列里还有没写进站点的东西，离开 / 关页之前提醒一句 —— 拖进来的原文不落盘，一关就没了 */
+function pendingDrafts() {
+  return state.batch.filter((x) => x.status === 'ready' || x.status === 'analyzing').length;
+}
+
+function clearDrafts() {
+  state.batch = [];
+  state.editor.body = null;
+  state.editor.key = state.editor.src === 'draft' ? null : state.editor.key;
+  $('fileInput').value = '';
+  if (state.editor.src === 'draft') {
+    renderEditorList();
+    clearEditorPane();
+  }
+  updateDraftButtons();
 }
 
 // ---- 正文预览（2026-11-13）----
 // 导入时把 md 渲染成排版，确认标题层级 / 表格 / 代码块 / 图片没乱。
 // 渲染放在浏览器里做：marked 是 public/vendor/ 下的静态 UMD 文件，
 // 不进 package.json，切篇也不用再跑一趟服务端。
-//
-// ⚠️ 两种「实时」要分开处理：
-//   1. 换篇、分析结果回来 → 整块正文重渲染；
-//   2. 改标题 / 摘要 → 只动头部两个节点。整体重渲染会把预览的滚动位置冲掉，
-//      打字时每敲一键都跳回顶部，比不实时还难受。
-let previewKey = '';
 
 /** 把原文切成「frontmatter 头」与「正文」两截。
  *  编辑器只改正文、frontmatter 原样留住，所以不能只有一个 stripFm。 */
@@ -1796,54 +1866,21 @@ function previewSource(item) {
   return item.plan && typeof item.plan.body === 'string' ? item.plan.body : stripFm(item.raw);
 }
 
-/** 当前活跃的源码框（2026-11-17）：整页编辑界面开着就用它那个，
- *  否则是入库弹窗右栏那个。两处共用一套工具条 / Tab / 续列表逻辑，
- *  差别只在往哪儿写 —— 所以下面这些函数都问它要元素，不再写死 id。 */
+/** 源码框。整页编辑界面是唯一入口。 */
 function srcBox() {
-  return state.view === 'edit' ? $('edSource') : $('bodySource');
+  return $('edSource');
 }
 
 /** 源码栏右下角的字数行，跟正文长度实时对得上 —— 改完一眼知道删多了还是写长了 */
 function syncSourceStats() {
-  const editing = state.view === 'edit';
   const text = srcBox().value;
-  const box = $(editing ? 'edStats' : 'srcStats');
+  const box = $('edStats');
   if (!text.trim()) {
     box.textContent = '';
     return;
   }
   const chars = text.replace(/\s/g, '').length;
   box.textContent = `${chars} 字 · ${text.split('\n').length} 行`;
-}
-
-function updatePreviewHead() {
-  const item = currentBatchItem();
-  $('previewTitle').textContent =
-    $('gTitle').value.trim() ||
-    (item ? item.filename.replace(/\.(md|markdown)$/i, '') : '');
-  $('previewDesc').textContent = $('gDesc').value.trim();
-}
-
-function renderBodyPreview(force = false) {
-  const body = $('previewBody');
-  const item = currentBatchItem();
-  if (!item) {
-    body.innerHTML = '';
-    $('previewTitle').textContent = '';
-    $('previewDesc').textContent = '';
-    previewKey = '';
-    return;
-  }
-  const src = previewSource(item);
-  // 同一篇内容没变就别重画，滚动位置才留得住。
-  // 用 rev 而不是长度判断：改一个字长度可能不变，用长度会漏掉这次改动
-  const key = `${item.id}|${item.plan ? 1 : 0}|${item.rev || 0}`;
-  if (force || key !== previewKey) {
-    // 滚动条在 .md-preview 上，不在里面的 .md-body 上 —— 保住的是外层那个
-    renderMarkdown(src, body, $('bodyPreview'));
-    previewKey = key;
-  }
-  updatePreviewHead();
 }
 
 // ---- 源码编辑器（2026-11-17）----
@@ -1854,30 +1891,7 @@ let sourceTimer = 0;
 /** 源码改动统一从这里过：记账 + 字数 + 延迟重画预览 */
 function onSourceInput() {
   syncSourceStats();
-  // 整页编辑界面和入库弹窗共用这一段：先按当前视图分流，再各记各的账
-  if (state.view === 'edit') return onEditorInput();
-
-  const item = currentBatchItem();
-  const el = srcBox();
-  if (!item) return;
-
-  const firstEdit = typeof item.body !== 'string';
-  item.body = el.value;
-  item.rev = (item.rev || 0) + 1;
-
-  if (firstEdit) {
-    // 第一次动正文：队列副标题补上「正文已改」，诊断区顶上说明检查结果没跟着重算。
-    // 只走一次，后面每敲一键都不再重建队列
-    const p = item.plan || {};
-    renderChecks([
-      { level: 'info', text: '正文改过，检查结果仍按原文算' },
-      ...(p.checks || []),
-    ]);
-    renderBatch();
-  }
-
-  clearTimeout(sourceTimer);
-  sourceTimer = setTimeout(() => renderBodyPreview(true), 160);
+  onEditorInput();
 }
 
 /** 替换一段文字。
@@ -1987,8 +2001,8 @@ function continueList(e) {
   return true;
 }
 
-/** 给一个源码框挂上工具条 / Tab / 续列表 / 快捷键。
- *  入库弹窗和整页编辑界面各有一个框，共用这一套（2026-11-17）。 */
+/** 给源码框挂上工具条 / Tab / 续列表 / 快捷键。
+ *  只有一个框（#edSource），已发布和入库草稿共用这一套。 */
 function bindSourceEditor(el, toolsEl) {
   el.addEventListener('input', onSourceInput);
 
@@ -2016,121 +2030,9 @@ function bindSourceEditor(el, toolsEl) {
     el.focus();
   });
 
-  // 两个界面各有一套「源码 + 预览」，绑到各自的预览容器上
-  bindScrollSync(el, el.id === 'edSource' ? $('edPreview') : $('bodyPreview'));
+  bindScrollSync(el, $('edPreview'));
 }
 
-/** 右列高度按弹窗正文区的实际可用空间算。
- *  CSS 的 vh 只认视口，认不出「弹窗头 + 底部按钮 + 拖拽条」吃掉了多少，
- *  写死的话在 900 高的屏幕上正好差 60 多像素，预览底部被裁掉还不能滚到。
- *  只在没滚动时量：滚动之后右列是 sticky 的，量到的是固定后的位置。 */
-function fitEditCol() {
-  const mb = document.querySelector('#modalIngest .modal-body');
-  const col = document.querySelector('.edit-col');
-  if (!mb || !col || !col.offsetParent || mb.scrollTop > 0) return;
-
-  const h =
-    mb.clientHeight - (col.getBoundingClientRect().top - mb.getBoundingClientRect().top) - 10;
-  if (h > 200) {
-    document.documentElement.style.setProperty('--edit-col-h', `${Math.round(h)}px`);
-  }
-}
-
-/** 把某一篇的值铺到右边表单上 */
-function fillBatchForm(item) {
-  $('batchEmpty').hidden = true;
-  $('batchDetail').hidden = false;
-
-  const p = item.plan || {};
-  const f = item.form;
-  const checks = [
-    ...(p.checks || (item.status === 'analyzing' ? [{ level: 'info', text: '正在分析…' }] : [])),
-  ];
-  // 正文改过之后下面的图片、h1、字数都还是按拖进来那份算的，先说清楚免得看岔
-  if (typeof item.body === 'string') {
-    checks.unshift({ level: 'info', text: '正文改过，检查结果仍按原文算' });
-  }
-  renderChecks(checks);
-
-  $('gSlug').value = f.slug || '';
-  $('gTitle').value = f.title || '';
-  $('gDesc').value = f.desc || '';
-  $('gDate').value = f.date || todayStr();
-  TERMS.gCats.set(f.cats || []);
-  TERMS.gTags.set(f.tags || []);
-  $('gDraft').checked = f.draft === true;
-  $('gSeries').value = f.series || '';
-  $('gSeriesOrder').value = f.seriesOrder || '';
-
-  $('pickSlug').innerHTML = (p.slugCandidates || [])
-    .map((s) => `<span class="chip click" data-slug="${esc(s)}">${esc(s)}</span>`)
-    .join('');
-
-  $('pickTitle').innerHTML = (p.altTitles || [])
-    .map((t) => `<span class="chip click" data-title="${esc(t.value)}">${esc(t.label)}</span>`)
-    .join('');
-
-  $('descHint').textContent = p.descFromFile
-    ? '来自原文'
-    : item.status === 'analyzing'
-      ? ''
-      : '原文未写，已取正文首段';
-
-  updateSlugPreview();
-
-  // 源码栏铺当前正文。分析结果回来时也会走这里，但用户可能正在里面打字 ——
-  // 有焦点就别碰，否则光标和没提交的那半个字一起没了
-  const srcEl = $('bodySource');
-  if (document.activeElement !== srcEl) {
-    srcEl.value = typeof item.body === 'string' ? item.body : previewSource(item);
-  }
-  syncSourceStats();
-
-  renderBodyPreview(true);
-
-  // 已写入的那篇锁成只读：这里再改也写不进文件，不如直接拦住，别让人白改一场
-  $('batchDetail').classList.toggle('locked', item.status === 'done');
-
-  // 等这一帧铺完再量高度，否则拿到的还是隐藏状态下的 0
-  requestAnimationFrame(fitEditCol);
-}
-
-function selectBatch(id) {
-  if (state.batchSel === id) return;
-  flushBatchForm();
-  state.batchSel = id;
-
-  const item = batchItem(id);
-  // 分析结果还没回来也先把详情铺出来：原文在内存里，预览可以立刻显示，
-  // 不必等翻译模型跑完（切篇前的 flushBatchForm 遇 analyzing 会直接跳过，不会覆盖）
-  if (item) fillBatchForm(item);
-  else {
-    $('batchDetail').hidden = true;
-    $('batchEmpty').hidden = false;
-  }
-  renderBatch();
-}
-
-function removeBatchItem(id) {
-  const idx = state.batch.findIndex((x) => x.id === id);
-  if (idx < 0) return;
-
-  state.batch.splice(idx, 1);
-  if (state.batchSel === id) {
-    state.batchSel = null;
-    const next = state.batch[Math.min(idx, state.batch.length - 1)];
-    if (next) selectBatch(next.id);
-    else {
-      $('batchDetail').hidden = true;
-      $('batchEmpty').hidden = false;
-    }
-  }
-  if (state.batch.length === 0) resetIngest();
-  else {
-    renderBatch();
-    updateIngestButtons();
-  }
-}
 
 /**
  * 队列里**已经分到名字**的篇目（不含自己）。
@@ -2153,6 +2055,11 @@ async function handleFiles(fileList) {
     return;
   }
   if (files.length < all.length) toast(`跳过 ${all.length - files.length} 个不是 .md 的文件`);
+  // 正在改一篇已发布文章时拖文件会切到草稿栏，先把没保存的改动问清楚
+  if (state.view === 'edit' && state.editor.src === 'post' && state.dirty) {
+    if (!confirm('当前这篇还没保存，导入后会切到草稿栏。继续？')) return;
+    state.dirty = false; // 已经确认过了，别再让 pickEditorItem 拦一次
+  }
 
   const added = [];
   for (const file of files) {
@@ -2186,10 +2093,11 @@ async function handleFiles(fileList) {
     added.push(item);
   }
 
-  $('ingestBody').hidden = false;
-  $('drop').classList.add('compact');
-  selectBatch(added[0].id);
-  renderBatch();
+  // 拖进来就直接落到「入库草稿」这一栏，第一篇自动打开
+  enterEditorView('draft');
+  renderEditorList();
+  updateDraftButtons();
+  await pickEditorItem('draft', added[0].id);
 
   // 先把这一批的文件名一次性翻成英文写进缓存。
   // 下面的分析是一篇一篇走的，每篇都单独起一次本地翻译模型要 1.3 秒，
@@ -2239,57 +2147,57 @@ async function handleFiles(fileList) {
       item.status = 'error';
       item.error = err.message;
     }
-    renderBatch();
-    if (item.id === state.batchSel) fillBatchForm(item);
+    renderEditorList();
+    updateDraftButtons();
+    // 正在看的就是这一篇，而且没在动手改：把分析结果铺上去
+    if (item.id === state.editor.key && !state.dirty && document.activeElement !== $('edSource')) {
+      loadEditorDraft(item.id);
+    }
   }
-}
-
-function updateSlugPreview() {
-  const s = $('gSlug').value.trim();
-  $('slugPreview').textContent = s ? `最终地址：/posts/${s}/` : '还没填文件名';
 }
 
 /**
  * 写入一批。传入的每一项都得是 status === 'ready' 的。
  * 服务端逐篇写、失败不中断，所以这里按顺序把结果贴回队列项。
  */
-async function runIngest(items) {
+async function ingestDrafts(items) {
   if (!items.length) return;
-  flushBatchForm();
+  flushEditorDraft();
 
-  // 本地先挡一遍：这三样不合格，服务端只会笼统退回一个错，不如直接跳到那一篇
+  // 本地先挡一遍：这几样不合格，服务端只会笼统退回一个错，不如直接跳到那一篇
   for (const it of items) {
     const f = it.form;
+    const jump = () => pickEditorItem('draft', it.id);
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(f.slug)) {
-      selectBatch(it.id);
+      await jump();
       toast(`「${it.filename}」的文件名只能用英文小写、数字、短横线`, true);
-      $('gSlug').focus();
+      $('edSlug').focus();
       return;
     }
-    if (!f.desc.trim()) {
-      selectBatch(it.id);
+    if (!String(f.desc || '').trim()) {
+      await jump();
       toast('摘要不能空着（会显示在列表和搜索结果里）', true);
-      $('gDesc').focus();
+      $('edDesc').focus();
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) {
-      selectBatch(it.id);
+      await jump();
       toast('发布日期要填完整（YYYY-MM-DD）', true);
-      $('gDate').focus();
+      $('edDate').focus();
       return;
     }
     // 源码栏可能被整篇删空，空正文照样能写进去，但那篇发出来就是白页
     const bodyText = typeof it.body === 'string' ? it.body : stripFm(it.raw);
     if (!bodyText.trim()) {
-      selectBatch(it.id);
+      await jump();
       toast(`「${it.filename}」的正文是空的`, true);
-      $('bodySource').focus();
+      $('edSource').focus();
       return;
     }
   }
 
-  $('btnIngest').disabled = true;
-  $('btnIngestOne').disabled = true;
+  $('btnDraftAll').disabled = true;
+  $('btnDraftOne').disabled = true;
   try {
     const res = await api('/api/ingest-batch', {
       method: 'POST',
@@ -2329,59 +2237,35 @@ async function runIngest(items) {
       }
     });
 
-    renderBatch();
-    const cur = currentBatchItem();
-    if (cur) fillBatchForm(cur);
     await Promise.all([refreshMeta(), loadPosts()]);
 
+    // 写完的不再留在队列里：它们已经是「已发布」那一栏的文章了
+    const doneIds = new Set(items.filter((it) => it.status === 'done').map((it) => it.id));
+    state.batch = state.batch.filter((it) => !doneIds.has(it.id));
+    state.dirty = false;
+
     if (bad === 0) {
-      toast(ok > 1 ? `已写入 ${ok} 篇，源文件请留在 Obsidian` : '已写入，源文件请留在 Obsidian，以后改站点这一份');
-      if (state.batch.every((x) => x.status === 'done')) {
-        resetIngest();
-        closeModal('ingest');
+      const firstSlug = (res.results || []).find((r) => r.ok && r.slug)?.slug;
+      if (state.batch.length === 0 && firstSlug) {
+        // 全写完了：直接站到「已发布」看刚写进去那篇，别让人对着空队列发呆
+        toast(ok > 1 ? `已写入 ${ok} 篇，源文件请留在 Obsidian` : '已写入，源文件请留在 Obsidian，以后改站点这一份');
+        await openEditor('post', firstSlug);
+        return;
       }
+      await pickEditorItem('draft', state.batch.length ? state.batch[0].id : null);
+      toast(ok > 1 ? `已写入 ${ok} 篇，源文件请留在 Obsidian` : '已写入，源文件请留在 Obsidian，以后改站点这一份');
     } else {
+      const firstBad = state.batch.find((it) => it.status === 'error');
+      await pickEditorItem('draft', firstBad ? firstBad.id : null);
       toast(`${ok} 篇写入成功，${bad} 篇没成功（左边标红了）`, true);
-      const firstBad = state.batch.find((x) => x.status === 'error');
-      if (firstBad) selectBatch(firstBad.id);
     }
+    renderEditorList();
+    updateDraftButtons();
   } catch (err) {
     toast(err.message, true);
   } finally {
-    updateIngestButtons();
+    updateDraftButtons();
   }
-}
-
-/** 队列里还有没写进站点的东西，关窗之前问一句 —— 拖进来的原文不落盘，一关就没了 */
-function confirmLeaveIngest() {
-  const pending = state.batch.filter((x) => x.status === 'ready' || x.status === 'analyzing').length;
-  if (pending === 0) return true;
-  return confirm(`队列里还有 ${pending} 篇没写进站点，关掉就清空了。确定关？`);
-}
-
-function resetIngest() {
-  state.batch = [];
-  state.batchSel = null;
-
-  $('ingestBody').hidden = true;
-  $('batchDetail').hidden = true;
-  $('batchDetail').classList.remove('locked');
-  $('batchEmpty').hidden = false;
-  $('batchList').innerHTML = '';
-  $('batchCount').textContent = '0';
-  $('checks').innerHTML = '';
-  $('previewBody').innerHTML = '';
-  $('previewTitle').textContent = '';
-  $('previewDesc').textContent = '';
-  $('bodySource').value = '';
-  $('srcStats').textContent = '';
-  previewKey = '';
-  $('fileInput').value = '';
-  $('drop').classList.remove('over', 'compact');
-
-  TERMS.gCats.set([]);
-  TERMS.gTags.set([]);
-  updateIngestButtons();
 }
 
 // ---------- 打开站点 ----------
@@ -2412,19 +2296,10 @@ function bind() {
   document.querySelectorAll('.nav-item').forEach((b) =>
     b.addEventListener('click', () => {
       const k = b.dataset.nav;
-      if (k === 'editor') {
-        // 入库弹窗盖在上面时先收掉，不然编辑界面在底下看不见
-        if (!$('modalIngest').hidden) {
-          if (!confirmLeaveIngest()) return;
-          resetIngest();
-          closeModal('ingest');
-        }
-        return openEditor();
-      }
+      if (k === 'editor') return openEditor();
       // 从编辑界面切走时先问一句，有改动别默默丢掉
       if (!leaveEditor()) return;
       if (k === 'posts') return closeDrawer();
-      if (k === 'ingest') return openModal('ingest');
       if (state.drawer === k) return closeDrawer(); // 再点一次收起
       openDrawer(k);
       $('drawerSearch').focus(); // 打开就是来搜或来拖的，光标直接落在搜索框
@@ -2440,20 +2315,13 @@ function bind() {
     e.target.value = '';
     renderDrawer();
   });
-  $('btnOpenIngest').addEventListener('click', () => openModal('ingest'));
+  // 「导入 .md」：进编辑界面站到草稿栏，顺手把选文件的窗开起来
+  $('btnOpenIngest').addEventListener('click', () => {
+    openEditor('draft');
+    $('fileInput').click();
+  });
 
-  // 悬浮窗关闭（遮罩、× 按钮、底部按钮都走 data-close）
   document.addEventListener('click', (e) => {
-    const closer = e.target.closest('[data-close]');
-    if (closer) {
-      const name = closer.dataset.close;
-      if (name === 'ingest') {
-        if (!confirmLeaveIngest()) return;
-        resetIngest();
-      }
-      return closeModal(name);
-    }
-
     const edit = e.target.closest('[data-edit]');
     if (edit) return openEditor('post', edit.dataset.edit);
 
@@ -2469,26 +2337,16 @@ function bind() {
     const purge = e.target.closest('[data-purge]');
     if (purge) return purgePost(purge.dataset.purge);
 
-    // 入库队列：× 要先判（它在 item 里面），否则点 × 也会切到那一篇
-    const batchRemove = e.target.closest('[data-batch-remove]');
-    if (batchRemove) return removeBatchItem(Number(batchRemove.dataset.batchRemove));
-
-    const batchPick = e.target.closest('[data-batch-item]');
-    if (batchPick) return selectBatch(Number(batchPick.dataset.batchItem));
-
     const slugPick = e.target.closest('[data-slug]');
     if (slugPick) {
-      $('gSlug').value = slugPick.dataset.slug;
-      updateSlugPreview();
-      flushBatchForm();
-      renderBatch();
+      $('edSlug').value = slugPick.dataset.slug;
+      onDraftChange();
     }
 
     const titlePick = e.target.closest('[data-title]');
     if (titlePick) {
-      $('gTitle').value = titlePick.dataset.title;
-      flushBatchForm();
-      renderBatch();
+      $('edTitle').value = titlePick.dataset.title;
+      onDraftChange();
     }
   });
 
@@ -2519,7 +2377,7 @@ function bind() {
 
   $('btnEvOpenSite').addEventListener('click', () => {
     if (state.editor.src === 'draft') {
-      toast('草稿还没写进站点，先在「入库」里点写入', true);
+      toast('草稿还没写进站点，先点「写入」', true);
       return;
     }
     if (state.current) openInSite(state.current.slug, true);
@@ -2527,12 +2385,14 @@ function bind() {
 
   for (const id of ['edTitle', 'edDesc', 'edDate', 'edSeries', 'edSeriesOrder', 'edSlug']) {
     $(id).addEventListener('input', () => {
-      markDirty();
       // 标题 / 摘要 直接决定预览头部和顶栏，改一个字就跟上
       if (id === 'edTitle' || id === 'edDesc') {
         renderEditorPreview();
         syncNav();
       }
+      // 草稿没有「保存」这一步：改了就直接进队列（只在内存里）
+      if (state.editor.src === 'draft') return onDraftChange();
+      markDirty();
     });
   }
   // 更新日期是自动盖章的（见 autoStampUpdated）。用户一动它，
@@ -2544,9 +2404,10 @@ function bind() {
       markDirty();
     });
   }
-  TERMS.edCats.onChange(markDirty);
-  TERMS.edTags.onChange(markDirty);
-  $('edDraft').addEventListener('change', markDirty);
+  const onMetaChange = () => (state.editor.src === 'draft' ? onDraftChange() : markDirty());
+  TERMS.edCats.onChange(onMetaChange);
+  TERMS.edTags.onChange(onMetaChange);
+  $('edDraft').addEventListener('change', onMetaChange);
 
   // 来源切换、列表点击、搜索
   document.querySelectorAll('[data-ev-src]').forEach((b) =>
@@ -2554,6 +2415,9 @@ function bind() {
   );
   $('evSearch').addEventListener('input', renderEditorList);
   $('evList').addEventListener('click', (e) => {
+    // × 要先判：它在行里面，不先判会连带把那一篇打开
+    const rm = e.target.closest('[data-ev-remove]');
+    if (rm) return removeDraft(Number(rm.dataset.evRemove));
     const btn = e.target.closest('[data-ev-key]');
     if (!btn) return;
     const raw = btn.dataset.evKey;
@@ -2561,68 +2425,47 @@ function bind() {
     pickEditorItem(state.editor.src, state.editor.src === 'draft' ? Number(raw) : raw);
   });
 
-  // 入库（批量）
-  const drop = $('drop');
-  drop.addEventListener('click', () => $('fileInput').click());
+  // 拖 .md：整页都能接，松手就入队（不再有独立的入库窗）
+  const edView = $('editorView');
+  for (const ev of ['dragenter', 'dragover']) {
+    edView.addEventListener(ev, (e) => {
+      if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      $('evDrop').classList.add('over');
+    });
+  }
+  edView.addEventListener('dragleave', (e) => {
+    // 掠过子元素也会触发 dragleave，用 relatedTarget 判是不是真离开
+    if (e.relatedTarget && edView.contains(e.relatedTarget)) return;
+    $('evDrop').classList.remove('over');
+  });
+  edView.addEventListener('drop', (e) => {
+    if (!e.dataTransfer) return;
+    e.preventDefault();
+    $('evDrop').classList.remove('over');
+    handleFiles(e.dataTransfer.files);
+  });
+  $('evDrop').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', (e) => {
     handleFiles(e.target.files);
     e.target.value = ''; // 清掉才能把同一批文件再选一次
   });
-  ['dragenter', 'dragover'].forEach((ev) =>
-    drop.addEventListener(ev, (e) => {
-      e.preventDefault();
-      drop.classList.add('over');
-    }),
-  );
-  ['dragleave', 'drop'].forEach((ev) =>
-    drop.addEventListener(ev, (e) => {
-      e.preventDefault();
-      drop.classList.remove('over');
-    }),
-  );
-  drop.addEventListener('drop', (e) => handleFiles(e.dataTransfer.files));
 
-  $('gSlug').addEventListener('input', () => {
-    updateSlugPreview();
-    flushBatchForm();
-    renderBatch();
-  });
-  // 改标题 / 摘要 / 日期时顺手同步回队列，左边那条的标题跟着变
-  for (const id of ['gTitle', 'gDesc', 'gDate', 'gSeries', 'gSeriesOrder']) {
-    $(id).addEventListener('input', () => {
-      flushBatchForm();
-      renderBatch();
-      // 预览头部跟着标题 / 摘要实时变；只动这两个节点，正文和滚动位置都不碰
-      if (id === 'gTitle' || id === 'gDesc') updatePreviewHead();
-    });
-  }
-  TERMS.gCats.onChange(() => {
-    flushBatchForm();
-    renderBatch();
-  });
-  TERMS.gTags.onChange(() => {
-    flushBatchForm();
-    renderBatch();
-  });
-  $('gDraft').addEventListener('change', () => {
-    flushBatchForm();
-    renderBatch();
-  });
-
-  bindSourceEditor($('bodySource'), document.getElementById('modalIngest').querySelector('.md-tools'));
   bindSourceEditor($('edSource'), $('edTools'));
 
-  // 窗口尺寸变了，右列可用高度跟着变
-  window.addEventListener('resize', fitEditCol);
-
-  $('btnIngest').addEventListener('click', () => runIngest(state.batch.filter((x) => x.status === 'ready')));
-  $('btnIngestOne').addEventListener('click', () => {
-    const it = currentBatchItem();
-    if (it && it.status === 'ready') runIngest([it]);
+  // 写入：一次一篇或全部待写的
+  $('btnDraftAll').addEventListener('click', () =>
+    ingestDrafts(state.batch.filter((x) => x.status === 'ready')),
+  );
+  $('btnDraftOne').addEventListener('click', () => {
+    const it = draftItem();
+    if (it && it.status === 'ready') ingestDrafts([it]);
   });
-  $('btnClearBatch').addEventListener('click', () => {
+  $('btnDraftClear').addEventListener('click', () => {
     if (state.batch.length > 0 && !confirm('清空队列？已经写入的文章不受影响。')) return;
-    resetIngest();
+    clearDrafts();
+    toast('队列已清空');
   });
 
   bindResizer($('resizerSide'), 'side');
@@ -2636,7 +2479,6 @@ function bind() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (closeCtx()) return; // 右键菜单开着时，Esc 先收菜单
-      if (closeTopModal()) return;
       if (state.drawer) return closeDrawer();
       // 编辑界面按 Esc 退回文章墙；但光标在输入框里时不拦，
       // 打字时误触一下就被弹走太气人
@@ -2650,7 +2492,8 @@ function bind() {
   });
 
   window.addEventListener('beforeunload', (e) => {
-    if (state.dirty) {
+    // 没保存的改动、还没写进站点的草稿，关页都留不住
+    if (state.dirty || pendingDrafts() > 0) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -2662,7 +2505,7 @@ function bind() {
 (async function init() {
   applyLayout();
   // 分类 / 标签输入框要先建好，bind() 里会给它们挂「有改动」的回调
-  for (const id of ['gCats', 'gTags', 'edCats', 'edTags']) mountTerms($(id));
+  for (const id of ['edCats', 'edTags']) mountTerms($(id));
   bind();
   $('btnEvSync').setAttribute('aria-pressed', String(state.scrollSync));
   await refreshMeta();
@@ -2674,8 +2517,8 @@ function bind() {
   const hash = decodeURIComponent(location.hash || '');
   if (hash.startsWith('#/edit/')) {
     await openEditor('post', hash.slice('#/edit/'.length));
-  } else if (hash === '#/ingest') {
-    openModal('ingest');
+  } else if (hash === '#/ingest' || hash === '#/drafts') {
+    await openEditor('draft');
   } else if (hash === '#/tags' || hash === '#/categories' || hash === '#/trash') {
     openDrawer(hash.slice(2));
   }

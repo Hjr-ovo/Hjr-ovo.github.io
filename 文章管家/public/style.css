@@ -236,8 +236,7 @@ body.resizing {
 
 /* 这两处平时是空的（只有搜索时报匹配数、未选中时占位），
    空的时候别留出一截空白 —— 界面上也不写操作说明。 */
-.drawer-hint:empty,
-.batch-empty:empty {
+.drawer-hint:empty {
   display: none;
 }
 
@@ -778,6 +777,11 @@ select:focus {
   margin-top: 6px;
 }
 
+/* 没有候选就整块收掉：留一个 margin 也会白白占掉一行 */
+.picker:empty {
+  display: none;
+}
+
 .picker .chip {
   cursor: pointer;
   border-color: var(--line);
@@ -942,59 +946,6 @@ select:focus {
   font-size: 11.5px;
 }
 
-/* 保存条 */
-.savebar {
-  position: sticky;
-  bottom: 0;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(6px);
-  border-top: 1px solid var(--line);
-  padding: 12px 0;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  z-index: 5;
-}
-
-.savebar .state {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.savebar .state.dirty {
-  color: var(--warn);
-  font-weight: 600;
-}
-
-/* ---------- 入库 ---------- */
-
-.drop {
-  border: 2px dashed var(--line);
-  border-radius: 12px;
-  padding: 46px 20px;
-  text-align: center;
-  color: var(--muted);
-  cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
-}
-
-.drop:hover,
-.drop.over {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.drop strong {
-  display: block;
-  font-size: 15px;
-  color: var(--ink);
-}
-
-.drop.over strong {
-  color: var(--accent);
-}
-
 .checks {
   display: flex;
   flex-direction: column;
@@ -1043,62 +994,13 @@ select:focus {
   background: var(--accent-soft);
 }
 
-.two-col {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-
 /* ---------- 正文预览（2026-11-13）----------
  * 导入时把 md 渲染成排版，用来确认标题层级、表格、代码块、图片没乱。
  * 这是「博客正文的简版」：只借管家自己的设计令牌，不照搬站点 .post-body，
  * 因为深色主题两边变量名不一样，抄过来会发灰。
  * 公式原样显示、代码不做语法高亮 —— 这两件交给线上，预览只看结构。
  */
-/* 详情区左右分栏（2026-11-13）：左边诊断＋表单，右边预览。
-   DOM 没动 —— #batchDetail 的直接子元素刚好两个：.two-col 和 .preview-panel，
-   grid 各占一列。左列把 .two-col 收成单列（诊断在上、起名归类在下），
-   不然再并一栏预览就成了四列，输入框被挤到两百像素。 */
-#batchDetail {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
 
-#batchDetail[hidden] {
-  /* ⚠️ 上面的 display:grid 是 ID 选择器，会盖掉 UA 的 [hidden]{display:none}，
-     没选中文章时详情区会自己冒出来。必须显式写回来 */
-  display: none;
-}
-
-#batchDetail .two-col {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-/* 右列（2026-11-17）：原文在上、预览在下，等高对半分。
-   两栏各自滚，左列表单往下填字段时整列 sticky 在视野里。
-   高度用 vh 定死，flex/grid 才能把 textarea 和 .md-preview 撑成可滚动的方块 ——
-   不定高的话 textarea 会按内容一路长下去，预览被顶出屏幕。 */
-.edit-col {
-  position: sticky;
-  top: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 14px;
-  /* 实际高度由 fitEditCol() 按弹窗正文区的可用高度算出来写进 --edit-col-h；
-     写死 vh 在 900 高的屏幕上会超出 60 多像素，预览底部被 body 裁掉。 */
-  height: var(--edit-col-h, min(70vh, 700px));
-}
-
-.edit-col > .panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  padding: 14px 16px 16px;
-}
 
 .panel-head {
   display: flex;
@@ -1186,13 +1088,6 @@ select:focus {
   border-radius: 10px;
   background: var(--bg-card);
   padding: 20px 24px 26px;
-}
-
-/* 分栏里的预览由 .edit-col 的网格决定高度，不再自己限高 */
-.edit-col .md-preview {
-  flex: 1;
-  min-height: 0;
-  max-height: none;
 }
 
 .md-preview-head {
@@ -1388,283 +1283,6 @@ select:focus {
   accent-color: var(--accent);
 }
 
-/* ---------- 批量入库（队列 + 详情） ---------- */
-
-/* 队列出现后，拖拽区缩成一条，别占着大半个弹窗 */
-.drop.compact {
-  padding: 14px 18px;
-}
-
-.drop.compact strong {
-  font-size: 13px;
-  margin-bottom: 2px;
-}
-
-.drop.compact span {
-  font-size: 12px;
-}
-
-.batch {
-  display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
-  gap: 18px;
-  margin-top: 16px;
-  align-items: start;
-}
-
-.batch-side {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg-card);
-  overflow: hidden;
-}
-
-.batch-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px 8px 12px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.batch-head b {
-  color: var(--ink);
-  font-family: var(--font-mono);
-}
-
-.batch-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px;
-  /* 不跟 .modal-body 一起无限长：队列自己滚，右边的表单始终在视野里 */
-  max-height: 52vh;
-  overflow: auto;
-}
-
-/* 一条队列项 = 状态点 + 标题（单行省略）+ 副行 + 移除按钮 */
-.batch-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.batch-item:hover {
-  background: var(--chip-bg);
-}
-
-.batch-item.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-.bi-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin-top: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-
-.batch-item.ready .bi-dot,
-.batch-item.done .bi-dot {
-  background: var(--accent);
-}
-
-/* 分析中：闪一下，表示这个还在等后端 */
-.batch-item.analyzing .bi-dot {
-  background: var(--warn);
-  animation: biPulse 1.1s ease-in-out infinite;
-}
-
-.batch-item.error .bi-dot {
-  background: var(--danger);
-}
-
-.batch-item.done {
-  opacity: 0.72;
-}
-
-@keyframes biPulse {
-  50% {
-    opacity: 0.25;
-  }
-}
-
-.bi-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.bi-title {
-  font-size: 13px;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bi-sub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.batch-item.error .bi-sub {
-  color: var(--danger);
-}
-
-.bi-warn {
-  color: var(--warn);
-}
-
-.bi-x {
-  flex: none;
-  padding: 1px 5px;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.2;
-  cursor: pointer;
-  /* 平时藏起来，鼠标放上去或选中时才露，不然一列 × 很吵 */
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s;
-}
-
-.batch-item:hover .bi-x,
-.batch-item.active .bi-x {
-  opacity: 1;
-}
-
-.bi-x:hover {
-  background: var(--chip-bg);
-  color: var(--ink);
-}
-
-.batch-empty {
-  padding: 48px 12px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-/* 已写入的那篇：表单整体锁死，改也没用，别让人白费劲 */
-#batchDetail.locked {
-  opacity: 0.6;
-  pointer-events: none;
-}
-
-
-/* ---------- 悬浮窗（入库 / 编辑） ---------- */
-
-.modal {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.modal-mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(20, 22, 20, 0.44);
-  backdrop-filter: blur(2px);
-}
-
-.modal-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: min(900px, 100%);
-  max-height: calc(100vh - 48px);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
-  overflow: hidden;
-  animation: pop 0.14s ease-out;
-}
-
-.modal-card.wide {
-  width: min(1120px, 100%);
-}
-
-/* 入库窗要比编辑窗宽：详情区里表单和预览并排，两栏各要留够宽度 */
-#modalIngest .modal-card.wide {
-  width: min(1480px, 100%);
-  /* 撑满视口高度。右列要同时装下原文和预览，高度不够就会被 .modal-body 裁掉底部，
-     表现为「预览区下半截看不见、也不能滚到」。窄屏由 max-height 兜住。 */
-  height: calc(100vh - 48px);
-}
-
-@keyframes pop {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.996);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.modal-head,
-.modal-foot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 18px;
-  background: var(--bg-card);
-  flex: none;
-}
-
-.modal-head {
-  border-bottom: 1px solid var(--line);
-}
-
-.modal-foot {
-  border-top: 1px solid var(--line);
-}
-
-.modal-head strong {
-  font-size: 14px;
-  letter-spacing: -0.01em;
-}
-
-.modal-body {
-  padding: 18px;
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.modal-foot .state {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.modal-foot .state.dirty {
-  color: var(--warn);
-  font-weight: 600;
-}
-
 .btn.tiny {
   padding: 1px 8px;
   line-height: 1.4;
@@ -1698,7 +1316,7 @@ select:focus {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s, transform 0.2s;
-  /* 必须高于 .modal(100)：保存 / 删除成功后提示在弹窗下方，等于没提示 */
+  /* 高过一切面板：保存 / 删除成功的提示不能被东西压住 */
   z-index: 200;
   max-width: 80vw;
 }
@@ -1711,19 +1329,6 @@ select:focus {
 .toast.bad {
   background: var(--danger);
   color: #fff;
-}
-
-/* 弹窗打开时把提示条挪到顶部：弹窗底部是「关闭 / 保存」那排按钮，
- * 提示浮在下面会正好盖住它们。挪上去后两者都不挡。
- * :has() 不受支持时（老浏览器）只是留在底部，z-index 仍保证看得见。 */
-body:has(.modal:not([hidden])) .toast {
-  top: 18px;
-  bottom: auto;
-  transform: translateX(-50%) translateY(-12px);
-}
-
-body:has(.modal:not([hidden])) .toast.show {
-  transform: translateX(-50%) translateY(0);
 }
 
 /* ---------- 右键菜单（分类 / 标签：新建 · 改名 · 删除） ----------
@@ -1781,40 +1386,6 @@ body:has(.modal:not([hidden])) .toast.show {
 
 /* ---------- 窄屏 ---------- */
 
-@media (max-width: 1100px) {
-  /* 编辑窗的左右两栏在窄一点的屏幕上挤不下，直接摞起来 */
-  .editor {
-    grid-template-columns: 1fr;
-  }
-
-  /* 窗口不够宽：预览退回表单下方，不再跟表单抢宽度 */
-  #batchDetail {
-    grid-template-columns: 1fr;
-  }
-
-  /* 单列之后不要 sticky，也不要用 vh 定高：上下两块各自给个固定高度就行，
-     否则两个 74vh 摞起来有 148vh，中间一大片空白 */
-  .edit-col {
-    position: static;
-    height: auto;
-    grid-template-rows: auto auto;
-  }
-
-  .edit-col > .panel {
-    overflow: visible;
-  }
-
-  .md-source {
-    flex: none;
-    height: 46vh;
-  }
-
-  .edit-col .md-preview {
-    flex: none;
-    max-height: 420px;
-  }
-}
-
 @media (max-width: 860px) {
   .app {
     flex-direction: column;
@@ -1858,26 +1429,8 @@ body:has(.modal:not([hidden])) .toast.show {
     padding: 18px 16px 50px;
   }
 
-  .two-col,
   .row {
     grid-template-columns: 1fr;
-  }
-
-  /* 窄窗放不下左右两栏：队列收到上面，限高自己滚，详情还是在下面 */
-  .batch {
-    grid-template-columns: 1fr;
-  }
-
-  .batch-list {
-    max-height: 220px;
-  }
-
-  .modal {
-    padding: 10px;
-  }
-
-  .modal-card {
-    max-height: calc(100vh - 20px);
   }
 }
 
@@ -1966,28 +1519,38 @@ body:has(.modal:not([hidden])) .toast.show {
   padding: 0 8px 10px;
 }
 
+/* 一行 = 一个 .ev-item，里面装「打开这篇」的按钮和草稿的 ×。
+   不能把 × 直接塞进 button（HTML 里按钮不能嵌按钮），所以拆成两层。 */
 .ev-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 8px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
   margin-bottom: 3px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.45;
-  cursor: pointer;
 }
 
 .ev-item:hover {
   background: var(--chip-bg);
 }
 
-.ev-item[aria-current='true'] {
+.ev-item.on {
   background: var(--accent-soft);
   border-color: var(--accent);
+}
+
+.ev-open {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
 }
 
 .ev-item .nm {
@@ -2003,6 +1566,29 @@ body:has(.modal:not([hidden])) .toast.show {
   font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 悬停 / 打开时才露出 ×，平时不占视线 */
+.ev-x {
+  flex: none;
+  padding: 6px 7px 6px 0;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.ev-item:hover .ev-x,
+.ev-item.on .ev-x {
+  opacity: 1;
+}
+
+.ev-x:hover {
+  color: var(--danger, #c0392b);
 }
 
 .ev-list-empty {
@@ -2184,4 +1770,94 @@ body:has(.modal:not([hidden])) .toast.show {
   .ev-title-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- 并入编辑页的入库（2026-11-17）----------
+ * 独立入库窗删掉之后新增的两块：左边拖文件的落点、右上的诊断折叠条。
+ */
+
+/* 拖 .md 的落点。整页（#editorView）都能接文件，这块只是把「松手会掉进来」画出来 */
+.ev-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 8px 8px 0;
+  height: 34px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    color 0.12s,
+    background 0.12s;
+}
+
+.ev-drop strong {
+  font-weight: 600;
+}
+
+/* on = 当前在草稿栏；over = 文件正悬在页面上 */
+.ev-drop.on,
+.ev-drop.over {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ev-drop.over {
+  border-style: solid;
+}
+
+/* 诊断放在操作条上：折叠时只是一行小字，展开是浮层 ——
+   正文区的高度比这几条说明金贵得多，不能让它们常驻占位 */
+.ev-checks {
+  position: relative;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ev-checks summary {
+  padding: 0 4px;
+  cursor: pointer;
+  list-style: none;
+  white-space: nowrap;
+}
+
+.ev-checks summary::-webkit-details-marker {
+  display: none;
+}
+
+.ev-checks summary::before {
+  content: '▸ ';
+}
+
+.ev-checks[open] summary::before {
+  content: '▾ ';
+}
+
+.ev-checks[data-level='error'] summary {
+  color: var(--danger);
+}
+
+.ev-checks[data-level='warn'] summary {
+  color: var(--warn);
+}
+
+.ev-checks .checks {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 6;
+  width: min(420px, 56vw);
+  max-height: 300px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-card);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 18%);
 }
