@@ -193,14 +193,40 @@
                     </div>
                   </div>
 
-                  <div class="panel preview-panel">
-                    <h2>正文预览</h2>
-                    <div class="md-preview" id="bodyPreview">
-                      <div class="md-preview-head">
-                        <h1 id="previewTitle"></h1>
-                        <p id="previewDesc"></p>
+                  <!-- 右列（2026-11-17）：上半是可编辑的 markdown 原文，下半是渲染预览。
+                       源码是唯一编辑入口，预览跟着它实时重画 —— 不做双向绑定，
+                       预览里改字再回写源码需要真 WYSIWYG，这里不碰。 -->
+                  <div class="edit-col">
+                    <div class="panel source-panel">
+                      <div class="panel-head">
+                        <h2>原文</h2>
+                        <span class="grow"></span>
+                        <span class="src-stats" id="srcStats"></span>
                       </div>
-                      <article class="md-body" id="previewBody"></article>
+                      <div class="md-tools">
+                        <button type="button" class="md-tool" data-md="bold"><b>B</b></button>
+                        <button type="button" class="md-tool" data-md="italic"><i>I</i></button>
+                        <button type="button" class="md-tool" data-md="code">&lt;/&gt;</button>
+                        <button type="button" class="md-tool wide" data-md="link">链接</button>
+                        <button type="button" class="md-tool wide" data-md="quote">引用</button>
+                        <button type="button" class="md-tool wide" data-md="ul">列表</button>
+                        <button type="button" class="md-tool wide" data-md="ol">序号</button>
+                        <button type="button" class="md-tool wide" data-md="h2">标题</button>
+                      </div>
+                      <textarea class="md-source" id="bodySource" spellcheck="false"></textarea>
+                    </div>
+
+                    <div class="panel preview-panel">
+                      <div class="panel-head">
+                        <h2>预览</h2>
+                      </div>
+                      <div class="md-preview" id="bodyPreview">
+                        <div class="md-preview-head">
+                          <h1 id="previewTitle"></h1>
+                          <p id="previewDesc"></p>
+                        </div>
+                        <article class="md-body" id="previewBody"></article>
+                      </div>
                     </div>
                   </div>
                 </div>

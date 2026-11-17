@@ -1099,10 +1099,104 @@ textarea.body {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.preview-panel {
-  /* 贴着弹窗滚动：左列表单很长，往下填字段时预览始终在视野里 */
+/* 右列（2026-11-17）：原文在上、预览在下，等高对半分。
+   两栏各自滚，左列表单往下填字段时整列 sticky 在视野里。
+   高度用 vh 定死，flex/grid 才能把 textarea 和 .md-preview 撑成可滚动的方块 ——
+   不定高的话 textarea 会按内容一路长下去，预览被顶出屏幕。 */
+.edit-col {
   position: sticky;
   top: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  /* 实际高度由 fitEditCol() 按弹窗正文区的可用高度算出来写进 --edit-col-h；
+     写死 vh 在 900 高的屏幕上会超出 60 多像素，预览底部被 body 裁掉。 */
+  height: var(--edit-col-h, min(70vh, 700px));
+}
+
+.edit-col > .panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 14px 16px 16px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.panel-head h2 {
+  margin: 0;
+}
+
+.src-stats {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 源码编辑器的工具条：只放最常用的几个记号，点了就包住选中文字 */
+.md-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.md-tool {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.md-tool:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.md-tool b,
+.md-tool i {
+  font-size: 12px;
+}
+
+.md-source {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.72;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.md-source:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.preview-panel {
+  min-height: 0;
 }
 
 .md-preview {
@@ -1114,6 +1208,13 @@ textarea.body {
   border-radius: 10px;
   background: var(--bg-card);
   padding: 20px 24px 26px;
+}
+
+/* 分栏里的预览由 .edit-col 的网格决定高度，不再自己限高 */
+.edit-col .md-preview {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 .md-preview-head {
@@ -1530,6 +1631,9 @@ textarea.body {
 /* 入库窗要比编辑窗宽：详情区里表单和预览并排，两栏各要留够宽度 */
 #modalIngest .modal-card.wide {
   width: min(1480px, 100%);
+  /* 撑满视口高度。右列要同时装下原文和预览，高度不够就会被 .modal-body 裁掉底部，
+     表现为「预览区下半截看不见、也不能滚到」。窄屏由 max-height 兜住。 */
+  height: calc(100vh - 48px);
 }
 
 @keyframes pop {
@@ -1710,11 +1814,25 @@ body:has(.modal:not([hidden])) .toast.show {
     grid-template-columns: 1fr;
   }
 
-  .preview-panel {
+  /* 单列之后不要 sticky，也不要用 vh 定高：上下两块各自给个固定高度就行，
+     否则两个 74vh 摞起来有 148vh，中间一大片空白 */
+  .edit-col {
     position: static;
+    height: auto;
+    grid-template-rows: auto auto;
   }
 
-  .md-preview {
+  .edit-col > .panel {
+    overflow: visible;
+  }
+
+  .md-source {
+    flex: none;
+    height: 46vh;
+  }
+
+  .edit-col .md-preview {
+    flex: none;
     max-height: 420px;
   }
 }

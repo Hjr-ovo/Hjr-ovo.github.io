@@ -1232,7 +1232,13 @@ function renderBatch() {
       if (it.status === 'done') sub = `已写入 /posts/${esc(it.form.slug)}/`;
       else if (it.status === 'error') sub = esc(it.error || '没成功');
       else if (it.status === 'analyzing') sub = '正在分析…';
-      else sub = `${esc(it.form.slug || '还没起名')} · ${it.form.desc ? '有摘要' : '缺摘要'}`;
+      else {
+        // 「正文已改」放最前：队列这一列窄，副标题后半截常被截掉
+        const bits = [];
+        if (typeof it.body === 'string') bits.push('正文已改');
+        bits.push(esc(it.form.slug || '还没起名'), it.form.desc ? '有摘要' : '缺摘要');
+        sub = bits.join(' · ');
+      }
       const dupe = dupes.has(it.form.slug) ? ' <span class="bi-warn">同批重名，写时加序号</span>' : '';
       return `<div class="batch-item ${it.id === state.batchSel ? 'active' : ''} ${it.status}" data-batch-item="${it.id}">
         <span class="bi-dot"></span>
@@ -1302,15 +1308,35 @@ function flushBatchForm() {
 //      打字时每敲一键都跳回顶部，比不实时还难受。
 let previewKey = '';
 
+/** 把原文切成「frontmatter 头」与「正文」两截。
+ *  编辑器只改正文、frontmatter 原样留住，所以不能只有一个 stripFm。 */
+function splitRaw(raw) {
+  const text = String(raw || '').replace(/^\uFEFF/, '');
+  const none = { head: '', body: text };
+  const lines = text.split(/\r?\n/);
+  if (lines[0].trim() !== '---') return none;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^\s*(---|\.\.\.)\s*$/.test(lines[i])) {
+      return {
+        head: lines.slice(0, i + 1).join('\n'),
+        // frontmatter 后面那一个空行是分隔用的，不算正文，切掉
+        body: lines.slice(i + 1).join('\n').replace(/^\n/, ''),
+      };
+    }
+  }
+  return none;
+}
+
 /** 剥掉 frontmatter：不剥的话那几行 `key: value` 会被当成正文渲染出来 */
 function stripFm(raw) {
-  const text = String(raw || '').replace(/^\uFEFF/, '');
-  const lines = text.split(/\r?\n/);
-  if (lines[0].trim() !== '---') return text;
-  for (let i = 1; i < lines.length; i++) {
-    if (/^\s*(---|\.\.\.)\s*$/.test(lines[i])) return lines.slice(i + 1).join('\n');
-  }
-  return text;
+  return splitRaw(raw).body;
+}
+
+/** 把改过的正文拼回原文。frontmatter 保持原样 —— 入库时服务端会按规范重排，
+ *  这里留着只是让 raw 仍是结构完整的 md。 */
+function withBody(raw, body) {
+  const { head } = splitRaw(raw);
+  return head ? `${head}\n\n${body}` : body;
 }
 
 /** Obsidian 的两个私有写法：==高亮== 与 [!NOTE] 提示块。
@@ -1352,9 +1378,22 @@ function sanitizePreview(html) {
 }
 
 function previewSource(item) {
-  // analyze 回来之后用服务端剥过 frontmatter 的 body；还没回来就先用原文，
+  // 用户改过正文就用改过的（2026-11-17 起原文可编辑）；
+  // 没改过时 analyze 回来就用服务端剥好的 body，还没回来就用本地剥的原文，
   // 拖进来那一秒就能看见内容，不用等翻译模型
+  if (typeof item.body === 'string') return item.body;
   return item.plan && typeof item.plan.body === 'string' ? item.plan.body : stripFm(item.raw);
+}
+
+/** 源码栏右下角的字数行，跟正文长度实时对得上 —— 改完一眼知道删多了还是写长了 */
+function syncSourceStats() {
+  const text = $('bodySource').value;
+  if (!text.trim()) {
+    $('srcStats').textContent = '';
+    return;
+  }
+  const chars = text.replace(/\s/g, '').length;
+  $('srcStats').textContent = `${chars} 字 · ${text.split('\n').length} 行`;
 }
 
 function updatePreviewHead() {
@@ -1376,16 +1415,204 @@ function renderBodyPreview(force = false) {
     return;
   }
   const src = previewSource(item);
-  // 同一篇内容没变就别重画，滚动位置才留得住
-  const key = `${item.id}|${item.plan ? 1 : 0}|${src.length}`;
+  // 同一篇内容没变就别重画，滚动位置才留得住。
+  // 用 rev 而不是长度判断：改一个字长度可能不变，用长度会漏掉这次改动
+  const key = `${item.id}|${item.plan ? 1 : 0}|${item.rev || 0}`;
   if (force || key !== previewKey) {
     const html = window.marked
       ? window.marked.parse(obsidianToMd(src), { gfm: true, breaks: false })
       : `<pre>${esc(src)}</pre>`;
+    // 重画会把阅读位置冲回顶部，敲字时每一下都跳回开头就废了
+    const keep = body.scrollTop;
     body.innerHTML = sanitizePreview(html);
+    body.scrollTop = keep;
     previewKey = key;
   }
   updatePreviewHead();
+}
+
+// ---- 源码编辑器（2026-11-17）----
+// 「原文」这一栏是真能改的：工具条包记号、Tab 缩进、回车续列表。
+// 改完不直接重排预览 —— 每敲一键重排一次，长文档会卡，160ms 攒一下够了。
+let sourceTimer = 0;
+
+/** 源码改动统一从这里过：记账 + 字数 + 延迟重画预览 */
+function onSourceInput() {
+  const item = currentBatchItem();
+  const el = $('bodySource');
+  syncSourceStats();
+  if (!item) return;
+
+  const firstEdit = typeof item.body !== 'string';
+  item.body = el.value;
+  item.rev = (item.rev || 0) + 1;
+
+  if (firstEdit) {
+    // 第一次动正文：队列副标题补上「正文已改」，诊断区顶上说明检查结果没跟着重算。
+    // 只走一次，后面每敲一键都不再重建队列
+    const p = item.plan || {};
+    renderChecks([
+      { level: 'info', text: '正文改过，检查结果仍按原文算' },
+      ...(p.checks || []),
+    ]);
+    renderBatch();
+  }
+
+  clearTimeout(sourceTimer);
+  sourceTimer = setTimeout(() => renderBodyPreview(true), 160);
+}
+
+/** 替换一段文字。
+ *  走 execCommand('insertText') 而不是直接改 value：后者会把浏览器的撤销栈清掉，
+ *  点一下工具条之后 Ctrl+Z 就撤不回来了。insertText 会自己触发一次 input，
+ *  onSourceInput 不用在这里重复调用；失败（某些环境禁用了这个命令）才退回赋值。 */
+function replaceRange(el, start, end, text) {
+  el.focus();
+  el.setSelectionRange(start, end);
+  let ok = false;
+  try {
+    ok = document.execCommand('insertText', false, text);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    const v = el.value;
+    el.value = v.slice(0, start) + text + v.slice(end);
+    onSourceInput();
+  }
+}
+
+/** 拿选中文字包一对记号；没选中就插一对占位词，光标停在中间 */
+function wrapSelection(before, after, placeholder) {
+  const el = $('bodySource');
+  const s = el.selectionStart;
+  const e = el.selectionEnd;
+  const picked = el.value.slice(s, e) || placeholder || '';
+  replaceRange(el, s, e, before + picked + after);
+  const caret = s + before.length;
+  el.setSelectionRange(caret, caret + picked.length);
+}
+
+/** 对选中的每一行套一个函数（引用、列表、标题这类整行操作） */
+function mapLines(fn) {
+  const el = $('bodySource');
+  const v = el.value;
+  const s = el.selectionStart;
+  const e = el.selectionEnd;
+  const lineStart = v.lastIndexOf('\n', s - 1) + 1;
+  let lineEnd = v.indexOf('\n', e);
+  if (lineEnd < 0) lineEnd = v.length;
+
+  const out = v
+    .slice(lineStart, lineEnd)
+    .split('\n')
+    .map(fn)
+    .join('\n');
+
+  replaceRange(el, lineStart, lineEnd, out);
+  el.setSelectionRange(lineStart, lineStart + out.length);
+}
+
+/** 整块缩进 / 反缩进两格 */
+function indentSelection(outdent) {
+  mapLines((line) => (outdent ? line.replace(/^ {1,2}/, '') : `  ${line}`));
+}
+
+/** 工具条与快捷键都落到这五个动作上 */
+const MD_ACTIONS = {
+  bold: () => wrapSelection('**', '**', '粗体'),
+  italic: () => wrapSelection('*', '*', '斜体'),
+  code: () => wrapSelection('`', '`', '代码'),
+  link: () => wrapSelection('[', '](https://)', '链接文字'),
+  quote: () =>
+    mapLines((line) =>
+      /^\s*>\s?/.test(line) ? line.replace(/^(\s*)>\s?/, '$1') : line.replace(/^(\s*)/, '$1> '),
+    ),
+  ul: () =>
+    mapLines((line) =>
+      /^\s*[-*+]\s+/.test(line) ? line.replace(/^(\s*)[-*+]\s+/, '$1') : line.replace(/^(\s*)/, '$1- '),
+    ),
+  ol: () =>
+    mapLines((line, i) => {
+      const indent = line.match(/^\s*/)[0];
+      const bare = line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '');
+      return `${indent}${i + 1}. ${bare}`;
+    }),
+  h2: () =>
+    mapLines((line) => line.replace(/^\s*#{1,6}\s+/, '').replace(/^(\s*)/, '$1## ')),
+};
+
+/** 回车时把列表接着往下写；空项回车就退出列表 —— 没有这条，敲列表得手打记号 */
+function continueList(e) {
+  const el = $('bodySource');
+  const v = el.value;
+  const pos = el.selectionStart;
+  if (pos !== el.selectionEnd) return false;
+
+  const lineStart = v.lastIndexOf('\n', pos - 1) + 1;
+  const line = v.slice(lineStart, pos);
+  const m = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+  if (!m) return false;
+
+  e.preventDefault();
+  if (!m[3].trim()) {
+    // 这一项已经空了，再回车就是把记号也删掉
+    replaceRange(el, lineStart, pos, '');
+    el.setSelectionRange(lineStart, lineStart);
+    return true;
+  }
+  const next = /^\d/.test(m[2]) ? `${parseInt(m[2], 10) + 1}. ` : `${m[2]} `;
+  const insert = `\n${m[1]}${next}`;
+  replaceRange(el, pos, pos, insert);
+  const caret = pos + insert.length;
+  el.setSelectionRange(caret, caret);
+  return true;
+}
+
+function bindSourceEditor() {
+  const el = $('bodySource');
+
+  el.addEventListener('input', onSourceInput);
+
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      indentSelection(e.shiftKey);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && continueList(e)) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+
+    const k = e.key.toLowerCase();
+    if (k === 'b' || k === 'i' || k === 'k') {
+      e.preventDefault();
+      MD_ACTIONS[k === 'b' ? 'bold' : k === 'i' ? 'italic' : 'link']();
+    }
+  });
+
+  document.querySelector('.md-tools').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-md]');
+    if (!btn) return;
+    const act = MD_ACTIONS[btn.dataset.md];
+    if (act) act();
+    el.focus();
+  });
+}
+
+/** 右列高度按弹窗正文区的实际可用空间算。
+ *  CSS 的 vh 只认视口，认不出「弹窗头 + 底部按钮 + 拖拽条」吃掉了多少，
+ *  写死的话在 900 高的屏幕上正好差 60 多像素，预览底部被裁掉还不能滚到。
+ *  只在没滚动时量：滚动之后右列是 sticky 的，量到的是固定后的位置。 */
+function fitEditCol() {
+  const mb = document.querySelector('#modalIngest .modal-body');
+  const col = document.querySelector('.edit-col');
+  if (!mb || !col || !col.offsetParent || mb.scrollTop > 0) return;
+
+  const h =
+    mb.clientHeight - (col.getBoundingClientRect().top - mb.getBoundingClientRect().top) - 10;
+  if (h > 200) {
+    document.documentElement.style.setProperty('--edit-col-h', `${Math.round(h)}px`);
+  }
 }
 
 /** 把某一篇的值铺到右边表单上 */
@@ -1395,9 +1622,14 @@ function fillBatchForm(item) {
 
   const p = item.plan || {};
   const f = item.form;
-  renderChecks(
-    p.checks || (item.status === 'analyzing' ? [{ level: 'info', text: '正在分析…' }] : []),
-  );
+  const checks = [
+    ...(p.checks || (item.status === 'analyzing' ? [{ level: 'info', text: '正在分析…' }] : [])),
+  ];
+  // 正文改过之后下面的图片、h1、字数都还是按拖进来那份算的，先说清楚免得看岔
+  if (typeof item.body === 'string') {
+    checks.unshift({ level: 'info', text: '正文改过，检查结果仍按原文算' });
+  }
+  renderChecks(checks);
 
   $('gSlug').value = f.slug || '';
   $('gTitle').value = f.title || '';
@@ -1424,10 +1656,22 @@ function fillBatchForm(item) {
       : '原文未写，已取正文首段';
 
   updateSlugPreview();
+
+  // 源码栏铺当前正文。分析结果回来时也会走这里，但用户可能正在里面打字 ——
+  // 有焦点就别碰，否则光标和没提交的那半个字一起没了
+  const srcEl = $('bodySource');
+  if (document.activeElement !== srcEl) {
+    srcEl.value = typeof item.body === 'string' ? item.body : previewSource(item);
+  }
+  syncSourceStats();
+
   renderBodyPreview(true);
 
   // 已写入的那篇锁成只读：这里再改也写不进文件，不如直接拦住，别让人白改一场
   $('batchDetail').classList.toggle('locked', item.status === 'done');
+
+  // 等这一帧铺完再量高度，否则拿到的还是隐藏状态下的 0
+  requestAnimationFrame(fitEditCol);
 }
 
 function selectBatch(id) {
@@ -1509,6 +1753,10 @@ async function handleFiles(fileList) {
         series: '',
         seriesOrder: '',
       },
+      // body 为 null = 正文没动过，入库时原样写；一旦在源码栏改过就存成字符串，
+      // 入库时用它替换原文正文（frontmatter 仍由表单决定）
+      body: null,
+      rev: 0,
       status: 'analyzing',
       error: '',
       result: null,
@@ -1609,6 +1857,14 @@ async function runIngest(items) {
       $('gDate').focus();
       return;
     }
+    // 源码栏可能被整篇删空，空正文照样能写进去，但那篇发出来就是白页
+    const bodyText = typeof it.body === 'string' ? it.body : stripFm(it.raw);
+    if (!bodyText.trim()) {
+      selectBatch(it.id);
+      toast(`「${it.filename}」的正文是空的`, true);
+      $('bodySource').focus();
+      return;
+    }
   }
 
   $('btnIngest').disabled = true;
@@ -1618,7 +1874,8 @@ async function runIngest(items) {
       method: 'POST',
       body: JSON.stringify({
         items: items.map((it) => ({
-          raw: it.raw,
+          // 正文改过就用改过的，没改过把原文一个字不动递过去
+          raw: typeof it.body === 'string' ? withBody(it.raw, it.body) : it.raw,
           slug: it.form.slug,
           meta: {
             title: it.form.title,
@@ -1695,6 +1952,8 @@ function resetIngest() {
   $('previewBody').innerHTML = '';
   $('previewTitle').textContent = '';
   $('previewDesc').textContent = '';
+  $('bodySource').value = '';
+  $('srcStats').textContent = '';
   previewKey = '';
   $('fileInput').value = '';
   $('drop').classList.remove('over', 'compact');
@@ -1895,6 +2154,11 @@ function bind() {
     flushBatchForm();
     renderBatch();
   });
+
+  bindSourceEditor();
+
+  // 窗口尺寸变了，右列可用高度跟着变
+  window.addEventListener('resize', fitEditCol);
 
   $('btnIngest').addEventListener('click', () => runIngest(state.batch.filter((x) => x.status === 'ready')));
   $('btnIngestOne').addEventListener('click', () => {
