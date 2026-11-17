@@ -1891,7 +1891,8 @@ body:has(.modal:not([hidden])) .toast.show {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 22px 28px 24px;
+  /* 编辑视图里每一条留白都是从正文区抠走的，所以比文章墙收得更紧 */
+  padding: 14px 20px 16px;
   overflow: hidden;
 }
 
@@ -1904,8 +1905,8 @@ body:has(.modal:not([hidden])) .toast.show {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 14px;
 }
 
 /* 左列：来源切换 + 搜索 + 篇目列表 */
@@ -2016,7 +2017,7 @@ body:has(.modal:not([hidden])) .toast.show {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  gap: 12px;
+  gap: 10px;
 }
 
 .ev-bar {
@@ -2049,14 +2050,17 @@ body:has(.modal:not([hidden])) .toast.show {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  /* 屏幕矮的时候正文区仍要保住 330px，多出来的高度只能让这里滚 */
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .ev-meta {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 11px 14px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--bg-card);
@@ -2064,6 +2068,17 @@ body:has(.modal:not([hidden])) .toast.show {
 
 .ev-meta .field {
   margin-bottom: 0;
+}
+
+/* 元数据里的控件比别处矮一档：这三行是纯配置，不该跟正文抢高度 */
+.ev-meta .field label {
+  margin-bottom: 3px;
+}
+
+.ev-meta input,
+.ev-meta textarea {
+  padding: 5px 9px;
+  font-size: 13px;
 }
 
 /* 日期 / 更新 / 系列 / 序号挤一行；窄了自动折行，不再写死两列 */
@@ -2078,13 +2093,14 @@ body:has(.modal:not([hidden])) .toast.show {
 }
 
 /* 正文区：左右并排。整页比弹窗宽得多，两栏各 500 上下都放得下，
-   就不必像入库弹窗那样上下叠 —— 写的时候能一路看到排版结果。 */
+   就不必像入库弹窗那样上下叠 —— 写的时候能一路看到排版结果。
+   min-height 是下限：屏幕再矮也不许把它压成一条缝，宁可让上面那三行元数据滚。 */
 .ev-cols {
   flex: 1;
-  min-height: 0;
+  min-height: 330px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 14px;
+  gap: 12px;
 }
 
 .ev-cols > .panel {
@@ -2092,7 +2108,11 @@ body:has(.modal:not([hidden])) .toast.show {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  padding: 14px 16px 16px;
+  padding: 11px 14px 13px;
+}
+
+.ev-cols .panel-head {
+  margin-bottom: 8px;
 }
 
 .ev-cols .md-preview {
@@ -2102,31 +2122,36 @@ body:has(.modal:not([hidden])) .toast.show {
 }
 
 @media (max-width: 1100px) {
-  /* 窄了就上下排：源码在上、预览在下，各自仍能滚 */
+  /* 窄了就上下排：源码在上、预览在下。
+     这时整页会超过一屏，索性让页面自己滚，两块各给固定高度 ——
+     硬往一屏里塞会把预览压成一条几十像素的缝。 */
+  .main[data-view='edit'] {
+    height: auto;
+    overflow: visible;
+  }
+
   .editor-view {
     grid-template-columns: 1fr;
-    grid-template-rows: 200px minmax(0, 1fr);
+    grid-template-rows: 210px auto;
+  }
+
+  .ev-fields {
+    overflow: visible;
   }
 
   .ev-cols {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 360px 460px;
   }
 }
 
 @media (max-width: 860px) {
   .main[data-view='edit'] {
-    height: auto;
-    overflow: visible;
-    padding: 18px 16px 40px;
+    padding: 14px 14px 32px;
   }
 
   .editor-view {
-    grid-template-rows: 160px auto;
-  }
-
-  .ev-fields {
-    min-height: 0;
+    grid-template-rows: 170px auto;
   }
 
   .ev-cols {
