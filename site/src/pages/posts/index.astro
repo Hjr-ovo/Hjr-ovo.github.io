@@ -104,9 +104,9 @@ for (const post of posts) {
   <script is:inline>
     try {
       const saved = localStorage.getItem('archive-view');
-      document.documentElement.dataset.archiveView = saved === 'plain' ? 'plain' : 'window';
+      document.documentElement.dataset.archiveView = saved === 'window' ? 'window' : 'plain';
     } catch {
-      document.documentElement.dataset.archiveView = 'window';
+      document.documentElement.dataset.archiveView = 'plain';
     }
   </script>
 
@@ -317,13 +317,23 @@ for (const post of posts) {
     const CYL_FLOOR = 0.35; // 最淡停在这儿，不再往下掉
     const CYL_MAX = Math.PI / 2; // θ 上限 90°：到这里卡片侧对读者，再大就翻到筒背面了
 
-    // ---- 惯性：筒只在滚起来时成立（2026-11-06）----
+    // ---- 惯性：筒只在滚起来时成立（2026-11-06，2026-11-20 放慢）----
     //
-    // energy 是「成筒程度」：滚一下爬到 1，停下后每帧乘 0.9，约 0.6 秒摊平。
+    // energy 是「成筒程度」：滚一下爬到 1，停下后再摊平回 0。
     // 三个形变量整体乘它，于是在「普通卡片列表」和「筒」之间连续过渡 ——
     // 不是「啪」地切换，而是滚起来筒慢慢卷上、停下再慢慢摊开。
     // 为什么不干脆常驻：静止时每行都按离中心的距离转一遍，停在那儿看是一张
     // 「近大远小」的图，读起来费劲。筒应该是滚动的产物，不是静止的样子。
+    //
+    // ⚠️ 2026-11-20 用户反馈「出现和消失太快了」。原来升是每帧 +0.45（两帧就满，
+    // 约 33ms）、降是每帧 ×0.9（约 0.6 秒摊平）—— 滚一下筒是「啪」地弹出来的。
+    // 现在改成三段：
+    //   1. 滚动中（以及停手后 HOLD_MS 内）：向 1 指数贴近，时间常数约 120ms；
+    //   2. 停手超过 HOLD_MS：向 0 指数贴近，时间常数约 415ms，从满到看不出约 1.9 秒；
+    //   3. HOLD 这段保温是必要的：滚轮一格的位移通常只落在 1～2 帧上，
+    //      若「没有位移的帧立刻开始衰减」，筒刚起头就往下掉，永远卷不满。
+    // 升用「贴近 1」而不是「每帧加固定量」也是同一个原因：后者在间歇滚动时
+    // energy 只会在低位来回跳，筒一直是半透明的一层雾。
     //
     // tilt 是「整筒再额外倾一点」的角度（度），跟着滚动速度走：往下滚，卡片
     // 像被筒带着往前翻一点点；往上滚反过来。速度取指数平滑，滚轮一格 100px
@@ -331,12 +341,14 @@ for (const post of posts) {
     const DEG = 180 / Math.PI;
     const TILT_MAX = 3; // 速度带来的额外倾角上限，再大和筒面转角打架
     const TILT_K = 0.05; // 每帧滚动位移 1px 换算成多少度
-    const ENERGY_UP = 0.45; // 每帧爬升步长：两帧到满（约 33ms），一滚就成筒
-    const ENERGY_DOWN = 0.9; // 停下后每帧衰减
+    const ENERGY_UP = 0.14; // 成筒：每帧向 1 贴近 14%，约 0.2 秒卷到位
+    const ENERGY_DOWN = 0.04; // 摊平：每帧向 0 贴近 4%，约 1.9 秒散干净
+    const HOLD_MS = 200; // 停手后先保温这么久，让滚轮一格也能把筒卷到八成
 
     let energy = 0;
     let vel = 0;
     let tilt = 0;
+    let holdUntil = 0; // energy 保持满值的截止时刻（performance.now 口径）
 
     // 每行的**布局**位置。必须缓存：transform 会改变 getBoundingClientRect，
     // 逐帧拿变换后的位置去算下一帧，等于自己喂自己 —— 卡片会慢慢漂走或者抖。
@@ -494,25 +506,35 @@ for (const post of posts) {
         energy = 0;
         vel = 0;
         tilt = 0;
+        holdUntil = 0;
         return;
       }
 
       const top = scroller.scrollTop;
       const delta = top - lastTop;
       lastTop = top;
+      const now = performance.now();
 
       if (Math.abs(delta) > 0.4) {
-        energy = Math.min(1, energy + ENERGY_UP);
+        // 还在滚：保温窗口往后推，筒保持卷起
+        holdUntil = now + HOLD_MS;
         // 0.6 / 0.4 的指数平滑：单帧的滚轮跳变会被摊到后面几帧
         vel = vel * 0.6 + delta * 0.4;
       } else {
-        energy *= ENERGY_DOWN;
         vel *= 0.72;
       }
+
+      // 卷起 / 摊平都是「向目标值贴近」，不是每帧加减固定量 ——
+      // 这样时间感是匀速的柔，不会先猛后顿
+      if (now < holdUntil) energy += (1 - energy) * ENERGY_UP;
+      else energy += (0 - energy) * ENERGY_DOWN;
       if (energy < 0.01) energy = 0;
 
       const goal = Math.max(-TILT_MAX, Math.min(TILT_MAX, vel * TILT_K));
-      tilt += (goal - tilt) * 0.28;
+      // 0.28 的对象是「速度」：速度本身在停手后几十毫秒归零，若倾角仍按 0.28
+      // 追，筒还卷着、倾斜已经回正了，看着像抖了一下。放到 0.16，回正约 0.5 秒，
+      // 和 energy 的摊平节奏对得上
+      tilt += (goal - tilt) * 0.16;
 
       syncEdges();
       syncDepth();
@@ -590,6 +612,7 @@ for (const post of posts) {
       energy = 0;
       vel = 0;
       tilt = 0;
+      holdUntil = 0;
       for (const item of items) {
         item.style.removeProperty('--cyl-y');
         item.style.removeProperty('--cyl-o');
