@@ -1560,26 +1560,20 @@ button.more-link {
  * 当月文章列在节点下面。线用 ::before 绝对定位画，圆点不透明，
  * 线在圆点处自然被盖住断开，不用给线算「跳过圆点」的分段。 */
 
-/* 抬头：左边标题 + 篇数，右边视图切换（2026-11-06）。
-   用 flex 两端对齐，窄屏放不下时按钮整组折到下一行，不会去挤标题 */
+/* 抬头：左边标题 + 篇数。2026-11-06 到 11-20 右侧还挂过一组「窗口 / 传统」
+   视图切换，随窗口形态一起撤掉了。flex 留着：以后要往右边加东西不用改布局 */
 .archive-head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 0.75rem 1rem;
   flex-wrap: wrap;
 }
 
-/* 排序栏那套上下 margin 是给它独占一行用的，挂进抬头里要交回去。
-   .4rem 是把按钮拉到跟 h1 同一条中线：标题 1.85rem/1.35 约 40px 高，
-   按钮约 26px，差的一半就是这 7px —— 顶对齐时按钮看着比标题高一截 */
-.archive-head .sort-bar {
-  margin: 0.4rem 0 0;
-}
-
+/* 时间轴自己的上下留白。原来由外层 .film 提供（窗口形态），
+   壳拆掉之后得自己带，否则标题会贴着「2026 年 11 月」那条线 */
 .timeline {
   list-style: none;
-  margin: 0;
+  margin: 1.6rem 0 2.5rem;
   padding: 0;
   position: relative;
 }
@@ -1625,8 +1619,7 @@ button.more-link {
   color: var(--ink);
 }
 
-/* 每个月节点：跳过来时留出上端那道渐隐的高度（见 .film-fade），
-   否则月份标题正好落进渐隐区里，点完药丸像是没跳准。
+/* 每个月节点：带锚点 #m-2026-11 进来时留出上端空隙，月份标题不会顶在屏幕边上。
    position: relative 不能少 —— 圆点是绝对定位的，没有它就会以 .timeline
    为参照，所有月份的圆点全叠在时间轴顶上（2026-11-05 修） */
 .timeline-month {
@@ -1658,8 +1651,8 @@ button.more-link {
   min-width: 0;
 }
 
-/* 一行 = 月日 + 字数 + 标题。日期等宽数字，标题长短不一时右端才对得齐。
-   2026-11-05 起这一行不再放分类/标签：归档页只负责「按时间找文章」 */
+/* 一行 = 字数 + 标题 + 行尾分类。日期由外面那列统一管（.archive-date），
+   一条日期下可能挂好几篇。字数用等宽数字，标题长短不一时右端才对得齐 */
 .archive-item {
   display: flex;
   align-items: baseline;
@@ -1673,18 +1666,14 @@ button.more-link {
   padding: 0.45rem 0.55rem;
   margin: 0 -0.55rem;
   border-radius: 8px;
-  transition:
-    background-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+  transition: background-color 0.16s ease;
 }
 
-/* 悬停：整行（月日 + 字数 + 标题）一起抬起。位移只给 1px ——
-   行与行挨得近，抬 2px 会让上下两行看起来在打架。 */
+/* 悬停只给一层浅底，不抬起来、不加投影：
+   传统列表行与行挨得紧，整行往上跳会打断竖排的扫描线（2026-11-20 之前的
+   窗口形态才需要「卡片浮起」那套，壳拆掉了就没有卡片可言） */
 .archive-item:hover {
   background: var(--bg-card);
-  box-shadow: var(--shadow-card);
-  transform: translateY(-1px);
 }
 
 /* 日期：一天里只出现一次（见 .timeline-day）。
@@ -1728,7 +1717,7 @@ button.more-link {
   text-decoration: underline;
 }
 
-/* 分类（2026-11-06）：两种形态都显示。
+/* 分类（2026-11-06 加）：行尾那颗胶囊。
    靠 margin-left: auto 推到行尾 —— 标题长短不一时，右侧那列分类会自己对齐成一条线，
    比紧跟标题好扫。窄到放不下时整组折到下一行（.archive-item 本来就是 flex-wrap）。
    颜色走 .tag 自己的品牌绿，和首页卡片上的分类是同一颗胶囊，没有再分「归档版」 */
@@ -2177,346 +2166,6 @@ button.more-link {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-/* ---------- 归档页的月份轨（2026-11-05 从顶部挪到最左边） ----------
- * 顶上那排月份药丸撤了：时间轴本来在左边，月份挂在那儿更顺，
- * 窗口也省下一条标题栏。
- * 这一列同时承担**滚动条**的职责 —— 短竖条（.rail-knob）按 scrollTop
- * 比例上下走，月份按它在内容里的位置钉在同一列上（top 由页面脚本算）。
- * 每条仍是真锚点，关掉 JS 也点得动。
- *
- * 几何用两个变量收口：--rail-x 是滚动条基准线（不再画轨道线，
- * 竖线交给时间轴），--rail-gap 是月份文字离左边的距离，窄屏只改这两个数。 */
-
-.film-rail {
-  --rail-x: 0.42rem;
-  --rail-gap: 1.3rem;
-  position: relative;
-  /* 宽度是量出来的：文字左起 1.3rem + 「2026/11」约 3rem + 6px 余量，
-     右边这 6px 是留给正文的呼吸，不能省 —— 少了月份数字会贴到时间轴上 */
-  width: 4.7rem;
-  /* 高度由 grid 拉伸到和滚动区一样高，滚动条才有整条行程可走 */
-}
-
-/* 这里原本还有一条 2px 的竖线，2026-11-06 删掉了：
-   时间轴自己在 .timeline::before 画的那条线才是版面的骨架，
-   左边再竖一条平行的灰线，两条之间只隔一个月份文字，
-   读起来像重复画了两次边框。月份和小绿点直接挂在时间轴旁边就行。 */
-
-/* 月份：绝对定位，top 由脚本按它在内容里的位置写。
-   没 JS 时全挤在最上面 —— 仍然点得动，只是没有比例感 */
-.rail-month {
-  position: absolute;
-  left: var(--rail-gap);
-  transform: translateY(-50%);
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-  white-space: nowrap;
-  color: var(--muted);
-  text-decoration: none;
-  transition: color 0.15s;
-}
-
-.rail-month:hover {
-  color: var(--ink);
-}
-
-/* 窄屏换成「11 月」，默认只显示宽屏那种写法 */
-.rail-num {
-  display: none;
-}
-
-.rail-month.is-current {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-/* 滚动指示：一根短竖条，不是圆点。
-   时间轴的月份节点本身是绿圆点（.timeline-dot），左边再来一个绿圆点、
-   又没有竖线托着，滚到两处 y 相近时就成了「两个一样的点」——
-   读者会以为月份节点跑到窗口外面去了。短竖条谁都不会认错：它是滑块。
-   top 由脚本按 scrollTop 比例写，代表这条的中心。 */
-.rail-knob {
-  position: absolute;
-  /* --rail-x 是这条轨道的基准线 */
-  left: calc(var(--rail-x) + 1px);
-  width: 2px;
-  height: 1.1rem;
-  margin-top: -0.55rem;
-  transform: translateX(-50%);
-  border-radius: 1px;
-  background: var(--accent);
-  pointer-events: none;
-  transition: opacity 0.18s;
-}
-
-/* 内容没超出一屏时没有「滚动」可言，点就不用出现 */
-.film-rail.is-flat .rail-knob {
-  opacity: 0;
-}
-
-/* 窄屏：轨道贴边、月份只写「11 月」—— 这条轨占的是正文字宽，
-   390 宽下 75px 的轨等于把文章标题砍掉两成。
-   ⚠️ 必须写在 .film-rail 基础规则**之后**，否则被后者压回去 */
-@media (max-width: 520px) {
-  .film-rail {
-    /* 短条尽量贴窗口边：这一列只有 47px，再按 0.3rem 放就会贴着「11 月」 */
-    --rail-x: 0.1rem;
-    --rail-gap: 1rem;
-    width: 2.95rem;
-  }
-
-  .rail-month {
-    font-size: 0.66rem;
-  }
-
-  .rail-full {
-    display: none;
-  }
-
-  .rail-num {
-    display: inline;
-  }
-}
-
-/* ---------- 归档页的胶片窗口（2026-11-05） ----------
- * 整条时间轴关进一个定高窗口，滚轮先翻窗口，窗口到底才交给页面。
- * 上下两道渐隐按「那一侧还有没有内容」显隐（JS 加 .is-scrolled / .is-more），
- * 滚动条是藏起来的 —— 渐隐和半截卡片就是「下面还有」的提示。
- *
- * ⚠️ 滚动容器必须是 .film-scroll 这一层，不能直接把 .timeline 变成滚动容器：
- * 竖线是 .timeline::before 绝对定位画的，而滚动容器的定位包含块是它的
- * **可视区**（padding box），线会只画满第一屏、往下翻就断在半空。
- */
-
-.film {
-  position: relative;
-  margin: 1.1rem 0 2.5rem;
-  padding: 0.6rem 0.5rem 0.45rem;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: var(--shadow-card);
-}
-
-/* 左边月份轨 + 右边滚动区。渐隐只盖右边，所以滚动区还要单独包一层 */
-.film-body {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-}
-
-/* 滚动区 + 两道渐隐。渐隐贴着它的边，不会盖住左边的月份轨 */
-.film-view {
-  position: relative;
-  min-width: 0;
-}
-
-/* 真正的滚动容器 */
-.film-scroll {
-  /* 内容短的时候窗口自动收成内容高度，超过才滚。
-     42rem / 78vh ≈ 一屏能读到 10 行左右：前一版 28rem 只装 6 行，
-     翻得太勤；再高就不像「窗口」了，整页铺开也就失去胶片的意义 */
-  max-height: min(78vh, 42rem);
-  overflow-y: auto;
-  /* 兜底：不让触摸板 / 触屏 / 键盘把滚动量链给外层页面（2026-11-07）。
-     wheel 那条路已经由脚本 preventDefault 全接管了，这一句是给非 wheel 的
-     滚动方式（触摸 pan、PageDown、触控板惯性回弹）也上同一道锁 */
-  overscroll-behavior: contain;
-  /* 留一点边：卡片阴影和过片时的位移不会被裁掉 */
-  padding: 0.2rem 0.4rem;
-  /* 藏滚动条：这是一条胶片，不是一个下拉框。
-     滚轮 / 触摸 / 方向键都还在，入口提示交给上下渐隐 */
-  scrollbar-width: none;
-  /* 给滚动时的卡片倾斜用（--cyl-t 的 rotateX）。
-     没有透视的话 rotateX 只会把卡片压扁，有了才看得出「往前翻」。
-     距离取得比较近（650px，约等于一臂之内）：卡片才 48px 高，视点放太远，
-     上下两条边在投影里几乎一样宽，倾角看等于没做。 */
-  perspective: 650px;
-}
-
-.film-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-/* ---------- 归档页的「传统」视图（2026-11-06，原名「整页」） ----------
- * 把窗口那层壳整个撤掉：留白 / 边框 / 圆角 / 阴影归零，滚动区取消限高，
- * 上下渐隐和左侧月份列一并隐藏 —— 回到 2026-11-05 之前那版传统归档页。
- * 卡片也要撤掉（见下面 .film .archive-item 那组）：传统形态就是一行挨一行的
- * 列表，白底圆角一留在整页上就成了一张张卡片，那不叫「传统」。
- *
- * 选择器挂在 <html> 上而不是 .film：首帧由页面顶部那段内联脚本按
- * localStorage 设好，等打包脚本跑起来时窗口还没画出来，不会闪。
- */
-html[data-archive-view='plain'] .film {
-  margin: 1.6rem 0 2.5rem;
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-/* 两列栅格退回单列：月份列已经藏了，不还原的话右边那一列会缩 */
-html[data-archive-view='plain'] .film-body,
-html[data-archive-view='plain'] .film-view {
-  display: block;
-}
-
-html[data-archive-view='plain'] .film-rail,
-html[data-archive-view='plain'] .film-fade {
-  display: none;
-}
-
-html[data-archive-view='plain'] .film-scroll {
-  max-height: none;
-  overflow: visible;
-  /* 窗口那圈「留着卡片阴影」的边在这里只会让正文比页头窄 0.4rem */
-  padding: 0;
-}
-
-/* 传统形态的行：不浮、不描边、不留缝。负外边距还回去，
-   悬停底色才能延伸到文字两侧（窗口形态为了让卡片不贴边把它收成了 0）。 */
-html[data-archive-view='plain'] .film .archive-item {
-  margin: 0 -0.55rem;
-  padding: 0.45rem 0.55rem;
-  background: none;
-  border-radius: 8px;
-  box-shadow: none;
-  opacity: 1;
-  transform: none;
-}
-
-/* 圆桶的变量在传统形态里没有意义（没有窗口、没有筒）。
-   脚本切形态时已经把 --cyl-* 清掉了，这里再兜一次：
-   带 localStorage='plain' 直接进页面时，第一帧不该是歪的或半透明的。
-   特异性比 .film .archive-item 高一级（多一个属性选择器），写在前面也压得住 */
-html[data-archive-view='plain'] .film .archive-item,
-html[data-archive-view='plain'] .film .archive-date {
-  opacity: 1;
-  transform: none;
-}
-
-html[data-archive-view='plain'] .film .archive-item + .archive-item,
-html[data-archive-view='plain'] .film .timeline-day + .timeline-day {
-  margin-top: 0;
-}
-
-/* 悬停只给一层浅底，不抬起来 —— 传统列表里行往上跳会打断竖排的扫描线 */
-html[data-archive-view='plain'] .film .archive-item:hover {
-  background: var(--bg-card);
-  box-shadow: none;
-  opacity: 1;
-  transform: none;
-}
-
-/* 上下渐隐：盖在内容上，但不吃点击 */
-.film-fade {
-  position: absolute;
-  right: 0;
-  left: 0;
-  height: 2.2rem;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.22s ease;
-}
-
-.film-fade-top {
-  top: 0;
-  background: linear-gradient(to bottom, var(--bg) 10%, transparent);
-}
-
-.film-fade-bottom {
-  bottom: 0;
-  background: linear-gradient(to top, var(--bg) 10%, transparent);
-}
-
-/* 滚下去过才有上沿渐隐；下面还有才有下沿渐隐 */
-.film.is-scrolled .film-fade-top,
-.film.is-more .film-fade-bottom {
-  opacity: 1;
-}
-
-/* 行 → 悬浮卡片：有间隙、有阴影，滚起来才有「东西在动」的实感。
-   原来那种裸行贴在一起，滚起来只像是文字在换行。 */
-.film .archive-item {
-  /* 出了窗口基线的负外边距收回，否则卡片会被滚出可视区 */
-  margin: 0;
-  padding: 0.45rem 0.7rem;
-  background: var(--bg-card);
-  border-radius: 10px;
-  /* 描边用内阴影而不是 border：border 会多占 2px 的高度，
-     左侧日期那 0.75rem 的对齐就白量了 */
-  box-shadow:
-    inset 0 0 0 1px var(--line),
-    var(--shadow-card);
-  transition:
-    background-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.12s ease;
-}
-
-/* ---------- 圆桶（2026-11-06） ----------
- * 整条时间轴当成一根**横放的圆柱**，每一行贴在筒壁上：
- * 正对读者的那一段最宽最清楚，越靠近上下两端越窄、越淡 —— 显得筒在那儿转。
- *
- * ⚠️ 筒只在**滚动的时候**成立：不滚动时所有行摊平（等宽、全不透明、不倾斜），
- * 就是一份普通的卡片列表。脚本用一个 energy 系数（滚动时爬到 1、停下后衰减
- * 回 0）把三个形变量整体缩放，摊平与成筒之间是连续的，不是「啪」地切换。
- * 为什么这么改：静止时每行都按离中心的距离缩一遍，读者停在页面上一看
- * 是一张「近大远小」的图，读起来费劲；筒应该是滚动的产物，不是静止的样子。
- *
- * 变换同时挂在卡片和日期上，各算各的 θ：一天里左边日期和右边卡片是两列，
- * 只弯卡片的话日期会留在原地，两边的基线就错开；而只按「一天一组」整组弯，
- * 一天六篇的那种会变成一块僵直的板（组内角度差 0.67 弧度，够看出来了）。
- *
- * 三个变量都由页面脚本逐帧写（见 syncDepth）：
- *   --cyl-y  纵向位移（筒面投影与平面位置的差）
- *   --cyl-o  不透明度（最淡停在 0.35，不再往下掉）
- *   --cyl-t  卡片绕 X 轴的转角（度）。卡片是贴在外筒壁上的：窗口上半边那些
- *            顶边往后倒、下半边那些底边往后倒，一圈看下来筒在转
- * 没有 JS 时三个都取默认值：位置不动、不倾斜、全不透明，等于没这个效果。
- *
- * ⚠️ 已经没有 --cyl-s 了（2026-11-06 去掉）。旧版按 cosθ 压宽度，那是**竖着**
- * 放的筒才有的行为；横放的筒卡片绕水平轴转，宽度根本不该变 —— 真正变的是
- * 上下两条边被透视拉成梯形。压宽度只会让标题早折行，读起来更差。
- *
- * ⚠️ transform / opacity 不挂 transition：这三个值每帧都在被脚本改写，
- * 再叠一层过渡等于给每帧都套一次低通，卡片会「追不上」滚动，停下后摊平也变慢。
- * 过渡只留给悬停的颜色和阴影。
- */
-.film .archive-item,
-.film .archive-date {
-  transform: translateY(var(--cyl-y, 0px)) rotateX(var(--cyl-t, 0deg));
-  transform-origin: center;
-  opacity: var(--cyl-o, 1);
-  transition:
-    background-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-
-/* 卡片之间留缝：同一天的多篇、跨天的、跨月的都要 */
-.film .archive-item + .archive-item {
-  margin-top: 0.28rem;
-}
-
-.film .timeline-day + .timeline-day {
-  margin-top: 0.28rem;
-}
-
-/* 悬停权重必须单独写一遍：.film .archive-item 和 .archive-item:hover
-   同为 (0,2,0)，靠源码顺序才压得住，悬停会失效。
-   ⚠️ transform 要在 --cyl-* 的基础上叠：直接写 translateY(-2px) 会把圆桶
-   那一段整个丢掉，鼠标一上去卡片就「弹正」。
-   位移只有 -2px：卡片挨得近，抬 2px 会让上下两行看起来在打架 */
-.film .archive-item:hover {
-  box-shadow:
-    inset 0 0 0 1px var(--line-strong),
-    var(--shadow-card-hover);
-  transform: translateY(calc(var(--cyl-y, 0px) - 2px)) rotateX(var(--cyl-t, 0deg));
-  opacity: 1;
 }
 
 /* ---------- 文章页的系列导航 ---------- */
