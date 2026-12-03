@@ -6,6 +6,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec, execSync } from 'node:child_process';
@@ -20,6 +21,7 @@ const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 5678);
 const BLOG_URL = 'http://localhost:4321';
 const PREVIEW_BAT = path.resolve(__dirname, '../../预览.bat');
+const REPO_ROOT = path.resolve(__dirname, '../..');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -137,6 +139,180 @@ function shutdown(code = 0) {
   cancelExit();
   stopDev();
   process.exit(code);
+}
+
+// ---------- 同步 GitHub（2026-12-03）----------
+//
+// 为什么是手动一步、不是保存就推：push 是**对外**动作，一保存就把内容发到公网，
+// 写错的句子没有反悔的余地。所以留成一个明确的按钮。
+//
+// 为什么拆成两个接口：GitHub Pages 构建实测 41~47 秒，把一个长轮询塞进同一个
+// 请求里，中途刷新页面就全丢了。这里只做「提交 + 推送」并立刻返回提交号，
+// 构建状态由前端拿着号来问（见 handleSyncStatus）。
+
+// 只提交这两处：文章本体，加上改文件名时管家里维护的重定向表。
+// 不写 `git add -A`：管家目录、文档目录平时也有未提交的改动，
+// 手点一下就把一堆跟文章无关的东西推上去，事后很难解释。
+const SYNC_PATHS = ['site/src/content/posts', 'site/src/data/redirects.json'];
+const SYNC_BRANCH = 'main';
+
+// 同时点两次会打出两个提交，第二个还会撞成 non-fast-forward
+let syncBusy = false;
+
+/**
+ * 跑一条 git / gh 命令。失败不抛异常，返回 { ok, code, out, err } ——
+ * 这几种失败各有各的话要说，统一抛出去反而把 stderr 丢了。
+ */
+function run(cmd, opts = {}) {
+  return new Promise((resolve) => {
+    exec(
+      cmd,
+      {
+        cwd: REPO_ROOT,
+        windowsHide: true,
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: 120000,
+        // 少了这两个变量，git 碰到要凭据的情况会挂在那儿等输入，
+        // 而管家没有终端可以打字 —— 按钮就那么一直转。
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+        ...opts,
+      },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          code: err ? (err.code ?? 1) : 0,
+          out: String(stdout || '').trim(),
+          err: String(stderr || '').trim(),
+        });
+      }
+    );
+  });
+}
+
+/** origin 的 owner/repo，用来拼 Actions 地址；仓库改名也不用改代码 */
+async function repoSlug() {
+  const r = await run('git remote get-url origin');
+  const m = r.out.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?$/);
+  return m ? `${m[1]}/${m[2]}` : '';
+}
+
+async function handleSync(note) {
+  if (syncBusy) return { status: 409, payload: { error: '正在同步，稍等' } };
+  syncBusy = true;
+  try {
+    return await doSync(note);
+  } finally {
+    syncBusy = false;
+  }
+}
+
+async function doSync(note) {
+  const paths = SYNC_PATHS.join(' ');
+
+  const changed = await run(`git -c core.quotepath=false status --porcelain -- ${paths}`);
+  if (!changed.ok) {
+    return { status: 500, payload: { error: '读不到仓库状态', detail: changed.err } };
+  }
+  if (!changed.out) {
+    return { status: 200, payload: { pushed: false, reason: 'nothing', files: [] } };
+  }
+  // porcelain 每行固定前两列是状态码、第三列是空格
+  const files = changed.out.split('\n').map((l) => l.slice(3)).filter(Boolean);
+
+  const added = await run(`git add -A -- ${paths}`);
+  if (!added.ok) return { status: 500, payload: { error: '暂存失败', detail: added.err } };
+
+  // 提交信息走临时文件：cmd.exe 传参的编码在中文上不可靠，
+  // 直接 -m "中文" 可能落进仓库变成乱码。
+  const msgFile = path.join(os.tmpdir(), `mgr-sync-${Date.now()}.txt`);
+  const body = String(note || '').trim();
+  const text = body ? `content: 更新文章\n\n${body}\n` : 'content: 更新文章\n';
+  await fs.writeFile(msgFile, text, 'utf8');
+  let commit;
+  try {
+    commit = await run(`git commit -F "${msgFile}"`);
+  } finally {
+    await fs.unlink(msgFile).catch(() => {});
+  }
+  if (!commit.ok) {
+    return { status: 500, payload: { error: '提交失败', detail: commit.err || commit.out } };
+  }
+
+  const sha = (await run('git rev-parse HEAD')).out;
+  const short = (await run('git rev-parse --short HEAD')).out;
+
+  let push = await run(`git push origin ${SYNC_BRANCH}`);
+  if (!push.ok) {
+    const blob = `${push.out}\n${push.err}`.trim();
+    // 远程有新提交时 push 会被拒。这里**不自动 pull --rebase** 兜底：
+    // 工作区可能还压着别的未提交改动，自动 rebase 容易把仓库留在半截状态，
+    // 那种情况让人（或我）看一眼再处理更安全。
+    const rejected = /rejected|non-fast-forward|fetch first|\[remote rejected\]/i.test(blob);
+    return {
+      status: 500,
+      payload: {
+        error: rejected ? '远程有新的提交，需要先拉取' : '推送失败',
+        code: rejected ? 'NEED_PULL' : 'PUSH_FAILED',
+        detail: blob,
+        // 提交已经在本地了，别让人以为白点了一次
+        committed: true,
+        sha,
+        short,
+      },
+    };
+  }
+
+  // 远程引用要自己对齐，否则 git status 会一直假报「领先 1 个提交」
+  await run('git update-ref refs/remotes/origin/main HEAD');
+
+  const slug = await repoSlug();
+  return {
+    status: 200,
+    payload: {
+      pushed: true,
+      sha,
+      short,
+      files,
+      url: slug ? `https://github.com/${slug}/actions` : '',
+    },
+  };
+}
+
+async function handleSyncStatus(sha) {
+  if (!/^[0-9a-f]{40}$/i.test(sha)) {
+    return { status: 400, payload: { error: '提交号不对' } };
+  }
+
+  const r = await run(
+    `gh run list --branch ${SYNC_BRANCH} --limit 15 --json databaseId,headSha,status,conclusion,url`
+  );
+  // gh 没装 / 没登录，不算出错：只是这条路上问不到，前端按「等不到」处理
+  if (!r.ok) return { status: 200, payload: { state: 'unknown', detail: r.err } };
+
+  let runs = [];
+  try {
+    runs = JSON.parse(r.out);
+  } catch {
+    return { status: 200, payload: { state: 'unknown' } };
+  }
+
+  const hit = Array.isArray(runs) ? runs.find((x) => x.headSha === sha) : null;
+  // Actions 收到 push 到真正建出 run 有十几秒延迟，没找到就是还在排队
+  if (!hit) return { status: 200, payload: { state: 'waiting' } };
+  if (hit.status !== 'completed') {
+    return { status: 200, payload: { state: 'running', url: hit.url } };
+  }
+
+  const map = { success: 'success', failure: 'failure', cancelled: 'cancelled', skipped: 'skipped' };
+  return {
+    status: 200,
+    payload: {
+      state: map[hit.conclusion] || 'failure',
+      conclusion: hit.conclusion,
+      runId: hit.databaseId,
+      url: hit.url,
+    },
+  };
 }
 
 // ---------- 路由 ----------
@@ -342,6 +518,19 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && url.pathname === '/api/open-dev') {
     exec(`start "" "${PREVIEW_BAT}"`, { windowsHide: true }, () => {});
     return json(res, 200, { launched: true });
+  }
+
+  // 同步 GitHub 第一步：提交 + 推送，立刻返回提交号
+  if (req.method === 'POST' && url.pathname === '/api/sync') {
+    const body = await readBody(req);
+    const r = await handleSync(body.note);
+    return json(res, r.status, r.payload);
+  }
+
+  // 同步 GitHub 第二步：拿上一步的提交号问构建结果
+  if (req.method === 'GET' && url.pathname === '/api/sync-status') {
+    const r = await handleSyncStatus(url.searchParams.get('sha') || '');
+    return json(res, r.status, r.payload);
   }
 
   return json(res, 404, { error: '没有这个接口' });

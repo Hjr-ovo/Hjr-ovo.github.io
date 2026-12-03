@@ -138,6 +138,101 @@ function todayStr() {
 
 const KIND_CN = { tags: '标签', categories: '分类' };
 
+// ---------- 同步 GitHub（2026-12-03）----------
+//
+// 两步：先推（拿回提交号），再拿号问构建结果。
+// 轮询放在前端而不是服务端：管家关掉、页面刷新，都不会留一个孤儿请求在那儿转。
+
+const SYNC_POLL_MS = 4000;
+// 排队 + 构建一般一分钟内完事，超过 5 分钟基本是卡住了，没必要一直等
+const SYNC_GIVE_UP_MS = 5 * 60 * 1000;
+
+function setSyncState(text, kind, url) {
+  const el = $('syncState');
+  if (!text) {
+    el.hidden = true;
+    el.textContent = '';
+    el.className = 'status sync-state';
+    return;
+  }
+  el.hidden = false;
+  el.className = 'status sync-state' + (kind ? ` ${kind}` : '');
+  // 有链接就做成可点的：构建失败时直接点开看日志
+  if (url) {
+    el.innerHTML = `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(text)}</a>`;
+  } else {
+    el.textContent = text;
+  }
+}
+
+function pollBuild(sha, fallbackUrl) {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const tick = async () => {
+      if (Date.now() - started > SYNC_GIVE_UP_MS) {
+        setSyncState('构建超时', 'bad', fallbackUrl);
+        resolve();
+        return;
+      }
+      try {
+        const s = await api('/api/sync-status?sha=' + encodeURIComponent(sha));
+        if (s.state === 'success') {
+          setSyncState('已上线', 'ok');
+          resolve();
+          return;
+        }
+        if (s.state === 'failure' || s.state === 'cancelled') {
+          setSyncState(s.state === 'cancelled' ? '构建取消' : '构建失败', 'bad', s.url);
+          resolve();
+          return;
+        }
+        if (s.state === 'unknown') {
+          // 问不到（gh 没登录之类）。不空转，就报推过了，链接留着让人自己看
+          setSyncState('已推送', '', fallbackUrl);
+          resolve();
+          return;
+        }
+      } catch {
+        /* 网络抖一下就下一轮再问 */
+      }
+      setTimeout(tick, SYNC_POLL_MS);
+    };
+    tick();
+  });
+}
+
+async function syncGitHub() {
+  const btn = $('btnSync');
+  if (btn.disabled) return;
+
+  // 编辑器里没保存的内容不会进这次提交。先拦住，
+  // 否则推上去的是旧版，而人以为推的是眼前这一版。
+  if (state.dirty) {
+    toast('有未保存的改动，先按 Ctrl+S', true);
+    return;
+  }
+
+  btn.disabled = true;
+  setSyncState('推送中…');
+  try {
+    const r = await api('/api/sync', { method: 'POST', body: JSON.stringify({}) });
+    if (!r.pushed) {
+      setSyncState('没有改动');
+      setTimeout(() => setSyncState(''), 2500);
+      return;
+    }
+    setSyncState('部署中…', '', r.url);
+    await pollBuild(r.sha, r.url);
+    await loadPosts();
+  } catch (e) {
+    setSyncState(e.code === 'NEED_PULL' ? '需要先拉取' : '推送失败', 'bad');
+    toast(e.message || '推送失败', true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+
 // ---------- 分类 / 标签输入框（chips + 下拉候选 + 新建提示） ----------
 //
 // 用户要求（2026-11-01）：有下拉可选，也能按输入匹配；
@@ -2404,6 +2499,9 @@ function bind() {
     await Promise.all([loadPosts(), loadStatus(), refreshMeta()]);
     toast('已重新读盘');
   });
+
+  // 顶栏：提交文章改动 → 推送 → 等构建
+  $('btnSync').addEventListener('click', syncGitHub);
 
   // 编辑界面（整页）
   $('btnEvSave').addEventListener('click', () => editorSave());

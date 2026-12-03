@@ -84,6 +84,10 @@
             <span class="dot" id="devDot"></span><span id="devText">检测中</span>
           </span>
           <span class="status" id="stats">—</span>
+          <!-- 同步到线上：提交文章目录 + 推送 + 等构建结果。
+               只覆盖 site/src/content/posts 和重定向表，不碰其他改动。 -->
+          <span class="status sync-state" id="syncState" hidden></span>
+          <button class="btn ghost tiny" id="btnSync" type="button" title="提交文章改动并推送到 GitHub">同步 GitHub</button>
           <!-- 两个图标都渲染出来，由 CSS 按当前主题只显示一个，
                这样切换主题不用动 DOM，也不会出现图标闪一下 -->
           <button class="theme-toggle" id="btnTheme" type="button" aria-label="切换白天 / 黑夜" title="切换白天 / 黑夜">

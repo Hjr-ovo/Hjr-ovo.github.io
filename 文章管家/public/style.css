@@ -372,6 +372,25 @@ body.resizing {
   background: var(--bg-card);
 }
 
+/* 同步 GitHub 的状态胶囊：形状和别人一样，只在成 / 败时换字色。
+   失败那次做成链接，点开就是当次的构建日志。 */
+.status.ok {
+  color: var(--ok);
+}
+
+.status.bad {
+  color: var(--danger);
+}
+
+.status.sync-state a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.status.sync-state a:hover {
+  text-decoration: underline;
+}
+
 .dot {
   width: 7px;
   height: 7px;
