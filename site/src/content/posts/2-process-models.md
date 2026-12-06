@@ -2,10 +2,10 @@
 title: 第2章 过程模型
 description: 本章讲解软件生命周期与软件过程概念，介绍 CMMI 过程改进标准，对比瀑布、V 模型、原型、螺旋、协同、增量、RAD、喷泉等传统过程模型，并讲解敏捷开发宣言、原则以及主流敏捷开发方法。
 pubDate: 2026-12-03
-categories: []
+categories: [软件工程理论与实践]
 tags: [软件工程, 过程模型]
 draft: false
-updatedDate: 2026-12-03
+updatedDate: 2026-12-06
 ---
 
 # 一、软件生命周期

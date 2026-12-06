@@ -2,9 +2,10 @@
 title: 第3章 理解需求
 description: 本章区分功能与非功能需求，完整介绍需求工程全部活动，讲解需求分析模型四大组成元素，结合实例说明用例、类图、状态图在需求建模当中的使用。
 pubDate: 2026-12-03
-categories: []
+categories: [软件工程理论与实践]
 tags: [软件工程, 理解需求]
 draft: false
+updatedDate: 2026-12-06
 ---
 
 ![image.png](https://raw.githubusercontent.com/Hjr-ovo/Picture-host/main/picture/20261203154240589.png)

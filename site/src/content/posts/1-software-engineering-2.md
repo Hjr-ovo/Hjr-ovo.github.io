@@ -2,11 +2,11 @@
 title: 第1章 软件和软件工程
 description: 本章介绍软件定义与特点、软件危机成因及解决办法，阐述软件工程的定义、要素、框架活动与常见软件神话，建立软件工程学科的基础认知。
 pubDate: 2026-12-03
-categories: []
+categories: [软件工程理论与实践]
 tags: [软件工程, 软件和软件工程]
 draft: false
 series: 软件工程
-updatedDate: 2026-12-03
+updatedDate: 2026-12-06
 ---
 
 # 什么是软件？
